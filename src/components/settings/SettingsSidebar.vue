@@ -40,9 +40,6 @@ const tabs = [
           <path v-if="tab.id === 'service'" stroke-linecap="round" stroke-linejoin="round"
             d="M13 10V3L4 14h7v7l9-11h-7z" />
 
-          <path v-if="tab.id === 'client'" stroke-linecap="round" stroke-linejoin="round"
-            d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
-
           <path v-if="tab.id === 'system'" stroke-linecap="round" stroke-linejoin="round"
             d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2-2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01" />
 

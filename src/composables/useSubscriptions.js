@@ -1,4 +1,5 @@
 // FILE: src/composables/useSubscriptions.js
+import { isRemoteSubscriptionEntry } from '../shared/source-entry.js';
 import { ref, computed } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useDataStore } from '../stores/useDataStore';
@@ -15,9 +16,9 @@ export function useSubscriptions(markDirty) {
   // Rename the store ref to avoid confusion, as it contains ALL items
   const { subscriptions: allSubscriptions } = storeToRefs(dataStore);
 
-  // Filtered computed property: Only http/https links are "Subscriptions"
+  // Filtered computed property: HTTP(S) subscription sources, not manual proxies.
   const subscriptions = computed(() => {
-    return (allSubscriptions.value || []).filter(sub => sub.url && /^https?:\/\//.test(sub.url));
+    return (allSubscriptions.value || []).filter(isRemoteSubscriptionEntry);
   });
 
   const subsCurrentPage = ref(1);
@@ -60,7 +61,7 @@ export function useSubscriptions(markDirty) {
     const subToUpdate = subscriptions.value.find(s => s.id === subId);
     if (!subToUpdate) return { success: false, error: '订阅不存在' };
     // Double check URL just in case
-    if (!subToUpdate.url.startsWith('http')) return { success: false, error: '无效的订阅链接' };
+    if (!isRemoteSubscriptionEntry(subToUpdate)) return { success: false, error: '无效的订阅链接' };
 
     if (!isInitialLoad) {
       subToUpdate.isUpdating = true;
@@ -150,7 +151,7 @@ export function useSubscriptions(markDirty) {
   }
 
   function addSubscription(sub) {
-    dataStore.addSubscription(sub);
+    dataStore.addSubscription({ ...sub, isManualNode: false });
     subsCurrentPage.value = 1;
     handleUpdateNodeCount(sub.id);
     markDirty();
@@ -208,11 +209,11 @@ export function useSubscriptions(markDirty) {
   async function addSubscriptionsFromBulk(subs) {
     // Reverse insert to maintain order
     for (let i = subs.length - 1; i >= 0; i--) {
-      dataStore.addSubscription(subs[i]);
+      dataStore.addSubscription({ ...subs[i], isManualNode: false });
     }
     markDirty();
 
-    const subsToUpdate = subs.filter(sub => sub.url && sub.url.startsWith('http'));
+    const subsToUpdate = subs.filter(isRemoteSubscriptionEntry);
 
     if (subsToUpdate.length > 0) {
       showToast(`正在批量更新 ${subsToUpdate.length} 个订阅...`, 'info');
@@ -234,7 +235,7 @@ export function useSubscriptions(markDirty) {
 
   async function batchUpdateAllSubscriptions() {
     const subsToUpdate = subscriptions.value.filter(sub =>
-      sub.enabled && sub.url && sub.url.startsWith('http') && !sub.isUpdating
+      sub.enabled && isRemoteSubscriptionEntry(sub) && !sub.isUpdating
     );
 
     if (subsToUpdate.length === 0) {
@@ -279,7 +280,7 @@ export function useSubscriptions(markDirty) {
     // 1. Get all Manual Nodes (to preserve them)
     // We can't rely just on manualNodes computed because it might be filtered or not imported here.
     // Instead, filter from source of truth: allSubscriptions
-    const currentManualNodes = (allSubscriptions.value || []).filter(item => !item.url || !/^https?:\/\//.test(item.url));
+    const currentManualNodes = (allSubscriptions.value || []).filter(item => !isRemoteSubscriptionEntry(item));
 
     // 2. Combine New Ordered Subscriptions + Existing Manual Nodes
     // Logic: Manual Nodes at top, Subscriptions at bottom

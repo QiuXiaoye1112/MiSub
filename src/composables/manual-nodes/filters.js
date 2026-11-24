@@ -1,3 +1,4 @@
+import { isRemoteSubscriptionEntry } from '../../shared/source-entry.js';
 import { NODE_PROTOCOL_REGEX } from '@/constants/nodeProtocols.js';
 
 export const countryCodeMap = {
@@ -58,13 +59,13 @@ export const countryCodeMap = {
 };
 
 export function isManualNodeEntry(item) {
-  if (!item.url) return false;
+  if (!item?.url) return false;
   if (typeof item.url !== 'string') return false;
 
   const trimmedUrl = item.url.trim();
   if (!trimmedUrl) return false;
 
-  if (/^https?:\/\//i.test(trimmedUrl)) return false;
+  if (isRemoteSubscriptionEntry(item)) return false;
 
   return NODE_PROTOCOL_REGEX.test(trimmedUrl);
 }

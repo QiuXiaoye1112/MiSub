@@ -9,7 +9,6 @@ export const DEFAULT_SETTINGS = {
     ruleLevel: 'base',
     builtinSkipCertVerify: false,
     builtinEnableUdp: true,
-    builtinLoonSkipCertVerify: false,
     enableAccessLog: false,
     accessLogPersistenceMode: 'light',
     NotifyThresholdDays: 3,
@@ -29,18 +28,6 @@ export const DEFAULT_SETTINGS = {
     guestbook: {
         enabled: false,
         allowAnonymous: true
-    },
-    subconverter: {
-        engineMode: 'builtin',
-        defaultBackend: 'https://subapi.cmliussss.net/sub?',
-        defaultOptions: {
-            udp: true,
-            emoji: true,
-            scv: true,
-            tfo: false,
-            sort: false,
-            list: false
-        }
     },
     customPage: {
         enabled: false,
@@ -86,18 +73,6 @@ export const DEFAULT_PROFILE_FORM = {
         manualNodePrefix: '',
         subscriptionPrefix: '',
         prependGroupName: null
-    },
-    subconverter: {
-        engineMode: 'builtin',
-        backend: '',
-        options: {
-            udp: null,
-            emoji: null,
-            scv: null,
-            sort: null,
-            tfo: null,
-            list: null
-        }
     },
     nodeTransform: null,
     nodeTransformPresetId: ''

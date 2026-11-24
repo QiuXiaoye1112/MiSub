@@ -1,3 +1,4 @@
+import { isRemoteSubscriptionEntry } from '../../../src/shared/source-entry.js';
 import { StorageFactory } from '../../storage-adapter.js';
 import { createJsonResponse } from '../utils.js';
 import { parseNodeInfo } from '../utils/geo-utils.js';
@@ -98,7 +99,7 @@ export async function handleProfileMode(request, env, profileId, userAgent, appl
     }
 
     const relatedIds = [
-        ...(Array.isArray(profile.subscriptions) ? profile.subscriptions.map(item => typeof item === 'object' ? item.id : item) : []),
+        ...(Array.isArray(profile.subscriptions) ? profile.subscriptions.map(item => item && typeof item === 'object' ? item.id : item) : []),
         ...(Array.isArray(profile.manualNodes) ? profile.manualNodes : [])
     ].filter(Boolean);
     const relatedSubs = typeof storageAdapter.getSubscriptionsByIds === 'function'
@@ -111,10 +112,11 @@ export async function handleProfileMode(request, env, profileId, userAgent, appl
     // 1. Add subscriptions in order defined by profile
     const profileSubIds = profile.subscriptions || [];
     if (Array.isArray(profileSubIds)) {
-        profileSubIds.forEach(id => {
-            const sub = misubMap.get(id);
-            if (sub && sub.enabled && sub.url.startsWith('http')) {
-                targetMisubs.push(sub);
+        profileSubIds.forEach(ref => {
+            const isOverride = ref && typeof ref === 'object';
+            const sub = misubMap.get(isOverride ? ref.id : ref);
+            if (sub?.enabled && isRemoteSubscriptionEntry(sub)) {
+                targetMisubs.push(isOverride ? { ...sub, ...ref } : sub);
             }
         });
     }
@@ -124,15 +126,15 @@ export async function handleProfileMode(request, env, profileId, userAgent, appl
     if (Array.isArray(profileNodeIds)) {
         profileNodeIds.forEach(id => {
             const node = misubMap.get(id);
-            if (node && node.enabled && !node.url.startsWith('http')) {
+            if (node?.enabled && typeof node.url === 'string' && !isRemoteSubscriptionEntry(node)) {
                 targetMisubs.push(node);
             }
         });
     }
 
     // 分离HTTP订阅和手工节点
-    const targetSubscriptions = targetMisubs.filter(item => item.url.startsWith('http'));
-    const targetManualNodes = targetMisubs.filter(item => !item.url.startsWith('http'));
+    const targetSubscriptions = targetMisubs.filter(isRemoteSubscriptionEntry);
+    const targetManualNodes = targetMisubs.filter(item => !isRemoteSubscriptionEntry(item));
 
     // 处理手工节点（直接解析节点URL）
     // 先将用户自定义名称写入 URL（与订阅生成流程保持一致），

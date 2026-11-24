@@ -3,6 +3,7 @@
  * 处理节点数量统计、批量更新等节点相关API请求
  */
 
+import { isRemoteSubscriptionEntry } from '../../../src/shared/source-entry.js';
 import { StorageFactory } from '../../storage-adapter.js';
 import { createJsonResponse, createErrorResponse } from '../utils.js';
 import { parseNodeList } from '../utils/node-parser.js';
@@ -368,7 +369,7 @@ export async function handleBatchUpdateNodesRequest(request, env) {
 
         // 过滤出要更新的订阅
         const targetSubscriptions = allSubscriptions.filter(sub =>
-            subscriptionIds.includes(sub.id) && sub.enabled && sub.url && sub.url.startsWith('http')
+            subscriptionIds.includes(sub.id) && sub.enabled && isRemoteSubscriptionEntry(sub)
         );
 
         if (targetSubscriptions.length === 0) {

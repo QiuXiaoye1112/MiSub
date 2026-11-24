@@ -115,7 +115,7 @@ const handleConfirm = () => {
     // Line 107 in original: handleBulkImport(props.editingNode.url, props.editingNode.colorTag);
     // Depending on useBulkImportLogic, we might need to update it too.
     // For now, let's assume we pass group.
-    handleBulkImport(props.editingNode.url, props.editingNode.group);
+    handleBulkImport(props.editingNode.url, props.editingNode.group, { manualOnly: true });
     emit('update:show', false);
     return;
   }

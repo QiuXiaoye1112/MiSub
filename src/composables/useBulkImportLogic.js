@@ -1,3 +1,4 @@
+import { isHttpUrl, isHttpProxyNodeUrl } from '../shared/source-entry.js';
 import { ref } from 'vue';
 import { useToastStore } from '../stores/toast.js';
 import { extractNodeName } from '../lib/utils.js';
@@ -12,7 +13,7 @@ export function useBulkImportLogic({ addSubscriptionsFromBulk, addNodesFromBulk 
     const { showToast } = useToastStore();
     const showModal = ref(false);
 
-    const handleBulkImport = (importText, group) => {
+    const handleBulkImport = (importText, group, { manualOnly = false } = {}) => {
         if (!importText) return;
 
         const normalizedGroup = normalizeManualNodeGroupName(group);
@@ -34,10 +35,10 @@ export function useBulkImportLogic({ addSubscriptionsFromBulk, addNodesFromBulk 
                 notes: ''
             };
 
-            if (/^https?:\/\//.test(line)) {
-                validSubs.push({ ...baseItem, id: generateSubscriptionId() });
-            } else if (BULK_IMPORT_NODE_REGEX.test(line)) {
-                validNodes.push({ ...baseItem, id: generateNodeId() });
+            if (BULK_IMPORT_NODE_REGEX.test(line) || (isHttpUrl(line) && (manualOnly || isHttpProxyNodeUrl(line)))) {
+                validNodes.push({ ...baseItem, id: generateNodeId(), isManualNode: true });
+            } else if (isHttpUrl(line)) {
+                validSubs.push({ ...baseItem, id: generateSubscriptionId(), isManualNode: false });
             }
         });
 

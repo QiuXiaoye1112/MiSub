@@ -8,9 +8,6 @@ import SettingsLayout from '../layout/SettingsLayout.vue';
 import SettingsSidebar from '../settings/SettingsSidebar.vue';
 import BasicSettings from '../settings/sections/BasicSettings.vue';
 import ServiceSettings from '../settings/sections/ServiceSettings.vue';
-
-
-import ClientSettings from '../settings/sections/ClientSettings.vue';
 import SystemSettings from '../settings/sections/SystemSettings.vue';
 
 const {
@@ -35,7 +32,6 @@ const currentTabLabel = computed(() => {
   switch (activeTab.value) {
     case 'basic': return '基础设置';
     case 'service': return '服务集成';
-    case 'client': return '客户端管理';
     case 'system': return '系统设置';
     default: return '设置';
   }
@@ -76,7 +72,6 @@ defineExpose({ handleSave: handleSaveAndReturnStatus });
         </div>
         <BasicSettings v-show="activeTab === 'basic'" :settings="settings" :disguiseConfig="disguiseConfig" />
         <ServiceSettings v-show="activeTab === 'service'" :settings="settings" />
-        <ClientSettings v-show="activeTab === 'client'" />
         <div v-show="activeTab === 'system'" class="space-y-6">
           <SystemSettings 
             :settings="settings" 

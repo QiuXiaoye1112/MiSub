@@ -6,6 +6,10 @@ function base64UrlSafeEncode(str) {
     return base64Encode(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
+function escapeSip003Option(value) {
+    return String(value).replace(/[\\;=:]/g, char => '\\' + char);
+}
+
 export function convertClashProxyToUrl(proxy) {
     try {
         const type = (proxy.type || '').toLowerCase();
@@ -29,9 +33,17 @@ export function convertClashProxyToUrl(proxy) {
                 const obfsMode = pluginOpts.mode || pluginOpts.obfs || proxy.obfs;
                 const obfsHost = pluginOpts.host || pluginOpts['obfs-host'] || proxy['obfs-host'];
                 const obfsUri = pluginOpts.uri || pluginOpts['obfs-uri'] || proxy['obfs-uri'];
-                if (obfsMode) pluginParts.push(`obfs=${obfsMode}`);
-                if (obfsHost) pluginParts.push(`obfs-host=${obfsHost}`);
-                if (obfsUri) pluginParts.push(`obfs-uri=${obfsUri}`);
+                if (obfsMode) pluginParts.push(`obfs=${escapeSip003Option(obfsMode)}`);
+                if (obfsHost) pluginParts.push(`obfs-host=${escapeSip003Option(obfsHost)}`);
+                if (obfsUri) pluginParts.push(`obfs-uri=${escapeSip003Option(obfsUri)}`);
+                url += `/?plugin=${encodeURIComponent(pluginParts.join(';'))}`;
+            } else if (proxy.plugin === 'v2ray-plugin') {
+                const opts = proxy['plugin-opts'] || proxy.pluginOpts || {};
+                const pluginParts = ['v2ray-plugin'];
+                for (const key of ['mode', 'host', 'path', 'mux']) {
+                    if (opts[key] !== undefined && opts[key] !== '') pluginParts.push(`${key}=${escapeSip003Option(opts[key])}`);
+                }
+                if (opts.tls === true || opts.tls === 'true') pluginParts.push('tls');
                 url += `/?plugin=${encodeURIComponent(pluginParts.join(';'))}`;
             } else if (proxy.plugin === 'anytls') {
                 const params = [];
@@ -105,7 +117,10 @@ export function convertClashProxyToUrl(proxy) {
         if (type === 'trojan') {
             const params = [];
             const network = proxy.network || 'tcp';
-            if (network === 'ws') params.push('type=ws');
+            if (network !== 'tcp') params.push(`type=${encodeURIComponent(network)}`);
+            const grpcOpts = proxy['grpc-opts'] || proxy.grpcOpts;
+            const serviceName = grpcOpts?.['grpc-service-name'] ?? grpcOpts?.serviceName;
+            if (network === 'grpc' && serviceName) params.push(`serviceName=${encodeURIComponent(serviceName)}`);
             const wsOpts = proxy.wsOpts || proxy['ws-opts'];
             if (wsOpts) {
                 if (wsOpts.path) params.push(`path=${encodeURIComponent(wsOpts.path)}`);
@@ -162,12 +177,14 @@ export function convertClashProxyToUrl(proxy) {
 
         if (type === 'hysteria') {
             const params = [];
-            const password = proxy.password || proxy.auth || '';
-            if (proxy.protocol === 'udp') params.push('protocol=udp');
+            const password = proxy['auth-str'] || proxy.password || proxy.auth || '';
+            if (proxy.protocol) params.push(`protocol=${encodeURIComponent(proxy.protocol)}`);
+            if (proxy.obfs) params.push(`obfsParam=${encodeURIComponent(proxy.obfs)}`);
+            if (Array.isArray(proxy.alpn)) params.push(`alpn=${encodeURIComponent(proxy.alpn.join(','))}`);
             if (proxy.sni !== undefined) params.push(`sni=${encodeURIComponent(proxy.sni)}`);
             if (proxy.skipCertVerify || proxy['skip-cert-verify']) params.push('insecure=1');
-            if (proxy.up || proxy['up-mbps']) params.push(`up=${proxy.up || proxy['up-mbps']}`);
-            if (proxy.down || proxy['down-mbps']) params.push(`down=${proxy.down || proxy['down-mbps']}`);
+            if (proxy.up || proxy['up-mbps']) params.push(`up=${encodeURIComponent(proxy.up || proxy['up-mbps'])}`);
+            if (proxy.down || proxy['down-mbps']) params.push(`down=${encodeURIComponent(proxy.down || proxy['down-mbps'])}`);
             const query = params.length > 0 ? `?${params.join('&')}` : '';
             return `hysteria://${encodeURIComponent(password)}@${server}:${port}${query}#${encodeURIComponent(name)}`;
         }
@@ -177,9 +194,17 @@ export function convertClashProxyToUrl(proxy) {
             return `socks5://${auth}${server}:${port}#${encodeURIComponent(name)}`;
         }
 
-        if (type === 'http') {
-            const auth = proxy.username && proxy.password ? `${encodeURIComponent(proxy.username)}:${encodeURIComponent(proxy.password)}@` : '';
-            return `http://${auth}${server}:${port}#${encodeURIComponent(name)}`;
+        if (type === 'http' || type === 'https') {
+            const auth = proxy.username || proxy.password
+                ? `${encodeURIComponent(proxy.username || '')}:${encodeURIComponent(proxy.password || '')}@`
+                : '';
+            const scheme = type === 'https' || proxy.tls === true ? 'https' : 'http';
+            const params = new URLSearchParams();
+            const sni = proxy.sni || proxy.servername;
+            if (sni) params.set('sni', sni);
+            if (proxy.skipCertVerify || proxy['skip-cert-verify']) params.set('insecure', '1');
+            const query = params.size ? `?${params}` : '';
+            return `${scheme}://${auth}${server}:${port}${query}#${encodeURIComponent(name)}`;
         }
 
         if (type === 'snell') {

@@ -7,8 +7,8 @@ export const TRANSFORM_ASSETS = {
             group: 'MiSub Builtin',
             is_default: true,
             sourceType: 'builtin-preset',
-            recommendedFor: ['clash', 'singbox', 'surge', 'loon', 'quanx'],
-            compatibleClients: ['clash', 'mihomo', 'clash-meta', 'singbox', 'surge', 'loon', 'quanx'],
+            recommendedFor: ['clash'],
+            compatibleClients: ['clash', 'mihomo', 'clash-meta'],
             strategy: 'model-driven',
             description: 'MiSub 自带的默认极简模板，适合日常通用、新手用户和优先稳定的场景。'
         }

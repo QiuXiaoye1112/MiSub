@@ -1,3 +1,4 @@
+import { isRemoteSubscriptionEntry } from '../../../src/shared/source-entry.js';
 import { StorageFactory } from '../../storage-adapter.js';
 import { migrateConfigSettings, migrateProfileIds, base64EncodeUtf8 } from '../utils.js';
 import { generateCombinedNodeList } from '../../services/subscription-service.js';
@@ -9,29 +10,15 @@ import { resolveRequestContext } from './request-context.js';
 import { resolveNodeListWithCache } from './cache-manager.js';
 import { ProcessorService } from '../../services/processor-service.js';
 import { logAccessSuccess, shouldSkipLogging as shouldSkipAccessLog } from './access-logger.js';
-import { isBrowserAgent, determineTargetFormat, isMetaCore, isHiddifyAgent } from './user-agent-utils.js'; // [Added] Import centralized util
+import { isBrowserAgent, determineTargetFormat, isMetaCore } from './user-agent-utils.js'; // [Added] Import centralized util
 import { authMiddleware } from '../auth-middleware.js';
-import { transformBuiltinSubscription } from './transformer-factory.js';
-import { fetchTransformTemplate } from './transform-template-cache.js';
-import { buildTransformTemplateContext, renderTransformTemplate } from './transform-template-renderer.js';
-import { groupNodeLinesByRegion } from './region-groups.js';
-import { groupNodeLinesByProtocol } from './protocol-groups.js';
-import { shouldApplyExternalTemplateForTarget } from './template-compatibility.js';
-import { renderClashFromIniTemplate, renderLoonFromIniTemplate, renderQuanxFromIniTemplate, renderSingboxFromIniTemplate, renderSurgeFromIniTemplate } from './template-pipeline.js';
 import { getBuiltinTemplate } from './builtin-template-registry.js';
+import { serializeUriSubscription } from './ss2022-uri-export.js';
 
 const PROFILE_DOWNLOAD_COUNT_PREFIX = 'misub_profile_download_count_';
 
 function getProfileDownloadCountKey(profile) {
     return `${PROFILE_DOWNLOAD_COUNT_PREFIX}${profile.customId || profile.id}`;
-}
-
-function buildTemplateProxyBlock(nodeList) {
-    return nodeList
-        .split('\n')
-        .map(line => line.trim())
-        .filter(line => line && !line.startsWith('#'))
-        .join('\n');
 }
 
 export function extractProxySectionFromBuiltin(content, targetFormat) {
@@ -40,41 +27,6 @@ export function extractProxySectionFromBuiltin(content, targetFormat) {
     if (targetFormat === 'clash') {
         const match = content.match(/proxies:\s*\n([\s\S]*?)\n\nproxy-groups:/i);
         return match ? match[1].trim() : '';
-    }
-
-    if (targetFormat.startsWith('surge') || targetFormat === 'loon') {
-        const match = content.match(/\[Proxy\]\s*\n([\s\S]*?)(?:\n\n\[|$)/i);
-        if (!match) return '';
-        return match[1]
-            .split('\n')
-            .map(line => line.trim())
-            .filter(line => line && !/^DIRECT\s*=\s*direct$/i.test(line))
-            .join('\n');
-    }
-
-    if (targetFormat === 'quanx') {
-        const match = content.match(/\[server_local\]\s*\n([\s\S]*?)(?:\n\n\[|$)/i);
-        if (!match) return '';
-        return match[1]
-            .split('\n')
-            .map(line => line.trim())
-            .filter(line => line && !/^DIRECT\s*=\s*direct$/i.test(line))
-            .join('\n');
-    }
-
-    if (targetFormat === 'singbox' || targetFormat === 'sing-box') {
-        try {
-            const config = JSON.parse(content);
-            if (config.outbounds && Array.isArray(config.outbounds)) {
-                // 过滤掉 direct, block, dns-out 等元 outbound
-                const proxies = config.outbounds.filter(o => 
-                    o.type !== 'direct' && o.type !== 'block' && o.type !== 'dns'
-                );
-                return JSON.stringify(proxies, null, 2);
-            }
-        } catch {
-            return '';
-        }
     }
 
     return '';
@@ -108,64 +60,17 @@ export function resolveTemplateSource(value) {
     return { kind: 'remote', value: normalizedValue };
 }
 
-export function resolveExternalTemplateConfigUrl(templateSource) {
-    if (!templateSource || typeof templateSource !== 'object') return '';
-    return templateSource.kind === 'remote' ? String(templateSource.value || '').trim() : '';
-}
-
-export function resolveBuiltinEngineFlags(config = {}, isExternalMode = false) {
-    if (isExternalMode) {
-        return {
-            shouldSkipCertificateVerify: false,
-            shouldEnableUdp: false
-        };
-    }
-
+export function resolveBuiltinEngineFlags(config = {}) {
     return {
         shouldSkipCertificateVerify: Boolean(config.builtinSkipCertVerify),
         shouldEnableUdp: Boolean(config.builtinEnableUdp)
     };
 }
 
-export function resolveEffectiveEngine({
-    searchParams,
-    userAgent = '',
-    profileEngineMode = '',
-    globalEngineMode = ''
-} = {}) {
-    const params = searchParams || new URLSearchParams('');
-    const builtinParam = (params.get('builtin') || '').toLowerCase();
-    const engineParam = (params.get('engine') || '').toLowerCase();
-    const hasExplicitFormat = Boolean(
-        params.get('target') ||
-        params.has('clash') ||
-        params.has('singbox') ||
-        params.has('surge') ||
-        params.has('loon') ||
-        params.has('quanx') ||
-        params.has('egern') ||
-        params.has('base64') ||
-        params.has('v2ray') ||
-        params.has('trojan') ||
-        params.has('nodes')
-    );
-
-    if (engineParam) return engineParam;
-    if (builtinParam === 'external') return 'external';
-    if (builtinParam === 'true' || builtinParam === '1' || builtinParam === 'builtin') return 'builtin';
-
-    if (!hasExplicitFormat && isHiddifyAgent(userAgent)) {
-        return 'builtin';
-    }
-
-    return profileEngineMode || globalEngineMode || 'builtin';
-}
-
 export function resolveBuiltinRequestOptions({ searchParams, userAgent = '' } = {}) {
     return {
         userAgent,
-        searchParams: searchParams || new URLSearchParams(''),
-        hiddifyCompatible: isHiddifyAgent(userAgent)
+        searchParams: searchParams || new URLSearchParams('')
     };
 }
 
@@ -262,7 +167,7 @@ export async function handleMisubRequest(context) {
                 subName = profile.name;
                 targetMisubs = [];
                 const relatedIds = [
-                    ...(Array.isArray(profile.subscriptions) ? profile.subscriptions.map(item => typeof item === 'object' ? item.id : item) : []),
+                    ...(Array.isArray(profile.subscriptions) ? profile.subscriptions.map(item => item && typeof item === 'object' ? item.id : item) : []),
                     ...(Array.isArray(profile.manualNodes) ? profile.manualNodes : [])
                 ].filter(Boolean);
                 const relatedSubs = typeof storageAdapter.getSubscriptionsByIds === 'function'
@@ -279,7 +184,7 @@ export async function handleMisubRequest(context) {
                         const id = isObject ? item.id : item;
                         
                         const baseSub = misubMap.get(id);
-                        if (baseSub && baseSub.enabled && typeof baseSub.url === 'string' && baseSub.url.startsWith('http')) {
+                        if (baseSub && baseSub.enabled && isRemoteSubscriptionEntry(baseSub)) {
                             // 如果是对象，则合并覆盖配置（Profile 级别的设置优先级更高）
                             const sub = isObject ? { ...baseSub, ...item } : baseSub;
                             targetMisubs.push(sub);
@@ -292,7 +197,7 @@ export async function handleMisubRequest(context) {
                 if (Array.isArray(profileNodeIds)) {
                     profileNodeIds.forEach(id => {
                         const node = misubMap.get(id);
-                        if (node && node.enabled && typeof node.url === 'string' && !node.url.startsWith('http')) {
+                        if (node && node.enabled && typeof node.url === 'string' && !isRemoteSubscriptionEntry(node)) {
                             targetMisubs.push(node);
                         }
                     });
@@ -326,8 +231,13 @@ export async function handleMisubRequest(context) {
         targetMisubs = allMisubs.filter(s => s.enabled);
     }
 
-    // 使用统一的确定目标格式的方法（此方法中包含了处理各类客户端如 Surge 等对应版本的最新支持规则）
-    let targetFormat = determineTargetFormat(userAgentHeader, url.searchParams);
+    const targetFormat = determineTargetFormat(userAgentHeader, url.searchParams);
+    if (targetFormat === 'unsupported') {
+        return new Response('不再支持此订阅格式。可用格式：Clash / Mihomo、v2ray、小火箭。', {
+            status: 406,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
+        });
+    }
 
     // [Access Log] Record access log and stats if enabled
     if (!url.searchParams.has('callback_token') && !shouldSkipLogging && config.enableAccessLog) {
@@ -337,18 +247,8 @@ export async function handleMisubRequest(context) {
         // to ensure we have the correct stats and avoid duplicates.
     }
 
-    // [Subconverter Engine Selection] Priority: URL Parameter > Profile Settings > Global Settings
-    const profileSub = currentProfile?.subconverter || {};
-    const globalSub = config.subconverter || {};
-    
-    // [Optimization] Respect user defined engine mode while preventing loops for non-browser agents (backend fetchers)
-    // Service integration now uses the built-in renderer. An external URL is
-    // treated as a remote template, not as a third-party conversion backend.
-    const isExternalMode = false;
-    const useBuiltin = true;
-    const { shouldSkipCertificateVerify, shouldEnableUdp } = resolveBuiltinEngineFlags(config, isExternalMode);
+    const { shouldSkipCertificateVerify, shouldEnableUdp } = resolveBuiltinEngineFlags(config);
 
-    
     const globalTemplateUrl = config.externalTemplateEnabled === true
         ? resolveTemplateUrl('custom', config.transformConfig, '')
         : '';
@@ -497,7 +397,7 @@ export async function handleMisubRequest(context) {
             }
         );
         const sourceNames = targetMisubs
-            .filter(s => typeof s?.url === 'string' && s.url.startsWith('http'))
+            .filter(isRemoteSubscriptionEntry)
             .map(s => s.name || s.url);
         await setCache(storageAdapter, cacheKey, freshNodes, sourceNames);
         return freshNodes;
@@ -516,124 +416,15 @@ export async function handleMisubRequest(context) {
 
     const domain = url.hostname;
 
-    // [Support] External Subconverter Logic
-    // 1. If 'nodes' format requested, return plain text nodes (DataSource for external converters)
+    // The diagnostic plain node list is not a separate client format.
     if (targetFormat === 'nodes') {
         const contentToReturn = isProfileExpired ? (DEFAULT_EXPIRED_NODE + '\n') : combinedNodeList;
-        // [兼容性优化] 第三方转换后端对明文列表的支持通常比 Base64 更好。
-        // 同时对于 Cloudflare 而言，明文输出更有利于其边缘节点的流式处理。
         return new Response(contentToReturn, { 
             headers: { 
                 "Content-Type": "text/plain; charset=utf-8", 
                 'Cache-Control': 'no-store, no-cache',
                 'X-MiSub-Mode': 'node-export-plain'
             } 
-        });
-    }
-
-    // 2. If external mode active, build the redirect URL and return 302
-    if (isExternalMode && targetFormat !== 'base64') {
-        let backend = url.searchParams.get('backend') || profileSub.backend || globalSub.defaultBackend || "https://sub.id9.cc/sub?";
-        
-        // [加固] 防止 UI 标签泄漏到配置中
-        if (typeof backend === 'string' && (backend.includes('后端') || backend.includes('参数'))) {
-            backend = "https://subapi.cmliussss.net/sub?";
-        }
-
-        // [自动纠错] 如果地址不带 http/https 协议，自动补全
-        if (backend && typeof backend === 'string' && !backend.startsWith('http://') && !backend.startsWith('https://')) {
-            backend = 'http://' + backend;
-        }
-
-        const externalUrl = new URL(backend);
-
-        // [Fix] Automatically append '/sub' if the backend URL only has a root path.
-        // Most subconverter backends (FatSheep, subapi, etc.) use /sub as the conversion endpoint.
-        if (externalUrl.pathname === '/' || !externalUrl.pathname) {
-            externalUrl.pathname = '/sub';
-        }
-        // [优化] 解析 targetFormat，支持带参数的格式（如 surge&ver=4）
-        const [targetBase, ...targetParams] = targetFormat.split('&');
-        externalUrl.searchParams.set('target', targetBase);
-        targetParams.forEach(p => {
-            const [k, v] = p.split('=');
-            if (k && v) externalUrl.searchParams.set(k, v);
-        });
-        
-        // Data source is THIS worker, but forcing builtin and nodes format
-        const dataSourceUrl = new URL(request.url);
-        
-        // [加固] 彻底清理 URL 参数，防止参数污染导致后端返回 400 错误
-        // [关键] 后端 converter 拉取数据源时必须拿到明文节点列表；否则未知 UA 会回退 base64，
-        // 第三方转换后端再按 Clash/Loon 等目标解析时会出现空订阅或拉取失败。
-        // 同时显式注入 builtin=true，确保数据源请求强制走内置节点导出逻辑，打破重定向环。
-        const paramsToClear = ['target', 'engine', 'builtin', 'clash', 'singbox', 'surge', 'loon', 'quanx', 'egern', 'base64', 'v2ray', 'trojan', 'list', 'include', 'exclude'];
-        paramsToClear.forEach(p => dataSourceUrl.searchParams.delete(p));
-        dataSourceUrl.searchParams.set('target', 'nodes');
-        dataSourceUrl.searchParams.set('builtin', 'true');
-
-        // [关键修复] 确保后端拉取数据时包含身份令牌
-        // 只有当 URL 路径中不包含令牌时，才在查询参数中显式注入
-        const pathSegments = dataSourceUrl.pathname.split('/').filter(Boolean);
-        const hasTokenInPath = pathSegments.some(seg => seg === config.mytoken || seg === config.profileToken);
-
-        if (!hasTokenInPath && !dataSourceUrl.searchParams.has('token')) {
-            const authToken = token || currentProfile?.token || config.mytoken;
-            if (authToken) dataSourceUrl.searchParams.set('token', authToken);
-        }
-
-        externalUrl.searchParams.set('url', dataSourceUrl.toString());
-        
-        // Map Boolean Flags
-        const effectiveOptions = { ...globalSub.defaultOptions, ...profileSub.options };
-        const flagMap = { udp: 'udp', emoji: 'emoji', scv: 'scv', sort: 'sort', tfo: 'tfo', list: 'list' };
-        
-        // [元数据核心支持] 如果是 Meta 核心，告知第三方转换后端使用 Meta 语法
-        if (isMetaCore(userAgentHeader, url.searchParams)) {
-            externalUrl.searchParams.set('meta', 'true');
-        }
-
-        Object.entries(flagMap).forEach(([key, paramName]) => {
-            const val = url.searchParams.has(paramName) 
-                ? url.searchParams.get(paramName) === 'true' 
-                : effectiveOptions[key];
-            externalUrl.searchParams.set(paramName, val ? 'true' : 'false');
-        });
-
-        // Pass Remote Config if applicable
-        const externalTemplateConfigUrl = resolveExternalTemplateConfigUrl(templateSource);
-        if (externalTemplateConfigUrl) {
-            externalUrl.searchParams.set('config', externalTemplateConfigUrl);
-        }
-
-        // Add File Name
-        externalUrl.searchParams.set('filename', subName);
-
-        // [Access Log] Send notification for external redirection
-        if (!url.searchParams.has('callback_token') && !shouldSkipLogging && config.enableAccessLog) {
-            const clientIp = request.headers.get('CF-Connecting-IP')
-                || request.headers.get('X-Real-IP')
-                || request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim()
-                || 'N/A';
-            context.waitUntil(
-                sendEnhancedTgNotification(
-                    config,
-                    '🛰️ <b>订阅被访问</b> (第三方转换)',
-                    clientIp,
-                    `<b>域名:</b> <code>${tgEscape(domain)}</code>\n<b>客户端:</b> <code>${tgEscape(userAgentHeader)}</code>\n<b>请求格式:</b> <code>${tgEscape(targetFormat)}</code>\n<b>订阅组:</b> <code>${tgEscape(subName)}</code>`
-                )
-            );
-        }
-
-        // [重要修复] 使用手动构建出的 302 响应，以确保头部是可变的 (Mutable)
-        return new Response(null, {
-            status: 302,
-            headers: {
-                'Location': externalUrl.toString(),
-                'Cache-Control': 'no-store, no-cache',
-                'X-MiSub-Mode': 'external-redirect-v2',
-                ...(templateSource.kind === 'builtin' ? { 'X-MiSub-Template-Warning': 'external-engine-ignores-builtin-template' } : {})
-            }
         });
     }
 
@@ -681,7 +472,7 @@ export async function handleMisubRequest(context) {
             }
         }
 
-        return new Response(base64EncodeUtf8(contentToEncode), { headers });
+        return new Response(base64EncodeUtf8(serializeUriSubscription(contentToEncode)), { headers });
     }
 
 
@@ -704,17 +495,7 @@ export async function handleMisubRequest(context) {
 
     const managedConfigUrl = buildManagedConfigUrl(request.url);
 
-    const shouldUseBuiltin = useBuiltin && (
-        targetFormat === 'clash' ||
-        targetFormat === 'egern' ||
-        targetFormat.startsWith('surge') ||
-        targetFormat === 'loon' ||
-        targetFormat === 'quanx' ||
-        targetFormat === 'singbox' ||
-        targetFormat === 'sing-box'
-    );
-
-    if (shouldUseBuiltin) {
+    if (targetFormat === 'clash') {
         try {
             const totalUserInfo = targetMisubs.reduce((acc, sub) => {
                 if (sub.enabled && sub.userInfo) {
@@ -760,8 +541,6 @@ export async function handleMisubRequest(context) {
                 }
             }
 
-            const isJson = targetFormat === 'singbox' || targetFormat === 'sing-box';
-            
             // [RFC 6266 / RFC 5987] Standardized Content-Disposition
             // filename: ASCII-only fallback, filename*: UTF-8 encoded
             const asciiSubName = subName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '\\"');
@@ -824,5 +603,5 @@ export async function handleMisubRequest(context) {
         base64Headers[key] = value;
     });
 
-    return new Response(base64EncodeUtf8(combinedNodeList), { headers: base64Headers });
+    return new Response(base64EncodeUtf8(serializeUriSubscription(combinedNodeList)), { headers: base64Headers });
 }

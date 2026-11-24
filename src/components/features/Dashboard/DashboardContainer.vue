@@ -4,6 +4,7 @@
 */
 
 <script setup>
+import { isRemoteSubscriptionEntry } from '../../../shared/source-entry.js';
 import { ref, onMounted, onUnmounted } from 'vue';
 import { saveMisubs } from '../../../lib/api.js';
 import { useToastStore } from '../../../stores/toast.js';
@@ -85,8 +86,8 @@ const initializeState = () => {
   isLoading.value = true;
   if (props.data) {
     const subsData = props.data.misubs || [];
-    initialSubs.value = subsData.filter(item => item.url && /^https?:\/\//.test(item.url));
-    initialNodes.value = subsData.filter(item => !item.url || !/^https?:\/\//.test(item.url));
+    initialSubs.value = subsData.filter(isRemoteSubscriptionEntry);
+    initialNodes.value = subsData.filter(item => !isRemoteSubscriptionEntry(item));
     initialProfiles.value = props.data.profiles || [];
     config.value = props.data.config || {};
     initializeProfiles();

@@ -24,7 +24,6 @@ export const DEFAULT_SETTINGS = {
     ruleLevel: 'base',
     builtinSkipCertVerify: false,
     builtinEnableUdp: true,
-    builtinLoonSkipCertVerify: false,
     enableAccessLog: false,
     accessLogPersistenceMode: 'light',
     NotifyThresholdDays: 3,
@@ -68,19 +67,6 @@ export const DEFAULT_SETTINGS = {
         hideHeader: false,       // 自定义公开页是否隐藏全局页头
         hideFooter: false        // 自定义公开页是否隐藏全局页脚
     },
-    // 订阅转换设置
-    subconverter: {
-        engineMode: "builtin",
-        defaultBackend: "https://subapi.cmliussss.net/sub?",
-        defaultOptions: {
-            udp: true,
-            emoji: true,
-            scv: true,
-            tfo: false,
-            sort: false,
-            list: false
-        }
-    }
 };
 
 // System constants

@@ -4,6 +4,7 @@
  */
 
 import yaml from 'js-yaml';
+import { isHttpProxyNodeUrl, isHttpUrl } from '../../../src/shared/source-entry.js';
 import { parseNodeInfo, extractNodeRegion } from './geo-utils.js';
 // [注意] node-parser.js 在 functions/modules/utils/，而 node-utils.js 在 functions/utils/
 // 所以需要向上两级找到 functions/utils/
@@ -15,7 +16,7 @@ import { extractNodeMetadata } from './metadata-extractor.js';
 /**
  * 支持的节点协议正则表达式
  */
-export const NODE_PROTOCOL_REGEX = /^(ss|ssr|vmess|vless|trojan|hysteria2|hy2|hysteria|tuic|snell|naive\+https?|naive\+quic|socks5|socks|http|anytls|wireguard):\/\//i;
+export const NODE_PROTOCOL_REGEX = /^(ss|ssr|vmess|vless|trojan|hysteria2|hy2|hysteria|tuic|snell|naive\+https?|naive\+quic|socks5|socks|https?|anytls|wireguard):\/\//i;
 
 /**
  * 尝试解析 Surge 或 Quantumult X 格式的节点字符串
@@ -158,13 +159,12 @@ export function extractValidNodes(text) {
     let nodes = [];
 
     // 1. 尝试解析为 Clash YAML
-    // 只有当包含 proxies 关键字时才尝试，避免普通文本解析报错
-    const lowerText = text.toLowerCase();
-    if (/\bproxies\s*:/.test(lowerText)) {
+    // Only attempt YAML when a Clash proxy array key is present.
+    if (/(^|[\s{,])['"]?(?:proxies|Proxy)['"]?\s*:/m.test(text)) {
         try {
             const yamlObj = yaml.load(text);
             // 兼容 proxies 和 Proxy 字段
-            const proxies = yamlObj.proxies || yamlObj.Proxy;
+            const proxies = Array.isArray(yamlObj?.proxies) ? yamlObj.proxies : yamlObj?.Proxy;
 
             if (Array.isArray(proxies)) {
                 proxies.forEach(proxy => {
@@ -209,7 +209,7 @@ export function extractValidNodes(text) {
         .map(line => line.trim());
 
     for (const line of lines) {
-        if (NODE_PROTOCOL_REGEX.test(line)) {
+        if (NODE_PROTOCOL_REGEX.test(line) && (!isHttpUrl(line) || isHttpProxyNodeUrl(line))) {
             nodes.push(line);
             continue;
         }

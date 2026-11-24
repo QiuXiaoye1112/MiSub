@@ -180,47 +180,32 @@ export const POLICY_GROUPS = {
 };
 
 /**
- * 远程规则源配置 (对齐各平台最高性能格式)
+ * Clash / Mihomo 远程规则源配置
  */
 export const REMOTE_SOURCES = {
     ADS: {
         name: '广告拦截',
         clash: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Providers/Ruleset/BanAD.yaml',
-        singbox: 'https://raw.githubusercontent.com/Loyalsoldier/sing-box-rules/release/geosite-category-ads-all.json',
-        surge: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/BanAD.list',
-        quanx: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/BanAD.list'
     },
     STREAM: {
         name: '流媒体',
         clash: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Providers/Ruleset/Netflix.yaml', // 示例，实际使用聚合源
-        singbox: 'https://raw.githubusercontent.com/Loyalsoldier/sing-box-rules/release/geosite-netflix.json',
-        surge: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Netflix.list'
     },
     SOCIAL: {
         name: '社交媒体',
         clash: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Providers/Ruleset/Telegram.yaml',
-        singbox: 'https://raw.githubusercontent.com/Loyalsoldier/sing-box-rules/release/geosite-telegram.json',
-        surge: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Telegram.list'
     },
     APPLE: {
         name: '苹果服务',
         clash: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Providers/Ruleset/Apple.yaml',
-        singbox: 'https://raw.githubusercontent.com/Loyalsoldier/sing-box-rules/release/geosite-apple.json',
-        surge: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Apple.list'
     },
     MICROSOFT: {
         name: '微软服务',
         clash: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Providers/Ruleset/Microsoft.yaml',
-        singbox: 'https://raw.githubusercontent.com/Loyalsoldier/sing-box-rules/release/geosite-microsoft.json',
-        surge: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Microsoft.list',
-        quanx: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Microsoft.list'
     },
     AI: {
         name: '智能 AI',
         clash: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Providers/Ruleset/OpenAi.yaml',
-        singbox: 'https://raw.githubusercontent.com/Loyalsoldier/sing-box-rules/release/geosite-openai.json',
-        surge: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Ruleset/OpenAi.list',
-        quanx: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Ruleset/OpenAi.list'
     }
 };
 
@@ -275,108 +260,34 @@ export const RULE_SETS = {
  * 翻译逻辑集
  */
 
-// 转换单行规则到目标格式
-export function translateRuleLine(line, format) {
-    const parts = line.split(',');
-    const type = parts[0];
-    const value = parts[1];
-    const target = parts[2];
-    const extra = parts[3];
-
-    if (type === 'RULE-SET') {
-        const source = REMOTE_SOURCES[value];
-        if (!source) return null;
-
-        switch (format) {
-            case 'clash':
-                // 返回中间对象，由生成器处理 rule-providers
-                return { type: 'rule-provider', provider: value, target };
-            case 'singbox':
-            case 'sing-box':
-                // 返回中间对象，由生成器处理 rule_sets
-                return { type: 'rule_set', tag: value, outbound: target };
-            case 'surge':
-            case 'loon':
-                return `RULE-SET,${source.surge || source.clash},${target}`;
-            case 'quanx':
-                return `filter_remote, ${source.quanx || source.clash}, tag=${source.name}, force-policy=${target}, update-interval=86400`;
-            default:
-                return null;
-        }
-    }
-
-    switch (format) {
-        case 'singbox':
-        case 'sing-box':
-            if (type === 'DOMAIN-SUFFIX') return { domain_suffix: [value], outbound: target };
-            if (type === 'DOMAIN-KEYWORD') return { domain_keyword: [value], outbound: target };
-            if (type === 'DOMAIN') return { domain: [value], outbound: target };
-            if (type === 'IP-CIDR') return { ip_cidr: [value], outbound: target };
-            if (type === 'GEOIP') return { geoip: [value.toLowerCase()], outbound: target };
-            return null;
-
-        case 'surge':
-        case 'loon':
-            return line;
-
-        case 'quanx':
-            let qxType = type;
-            if (type === 'DOMAIN-SUFFIX') qxType = 'HOST-SUFFIX';
-            if (type === 'DOMAIN-KEYWORD') qxType = 'HOST-KEYWORD';
-            if (type === 'DOMAIN') qxType = 'HOST';
-            if (type === 'MATCH') return `FINAL, ${value}`;
-            return `${qxType}, ${value}, ${target}${extra ? ', ' + extra : ''}`;
-
-        default:
-            return line;
-    }
+// 将规则集引用转成 Clash rule-provider 模型，普通规则原样保留。
+export function translateRuleLine(line, format = 'clash') {
+    if (format !== 'clash') return null;
+    const [type, value, target] = line.split(',');
+    if (type !== 'RULE-SET') return line;
+    if (!Object.hasOwn(REMOTE_SOURCES, value)) return null;
+    return { type: 'rule-provider', provider: value, target };
 }
 
-// 获取全量分流规则文本/对象
-export function getBuiltinRules(level, format) {
+export function getBuiltinRules(level, format = 'clash') {
     const rawRules = RULE_SETS[level.toUpperCase()] || RULE_SETS.STD;
-    return rawRules.map(l => translateRuleLine(l, format)).filter(Boolean);
+    return rawRules.map(line => translateRuleLine(line, format)).filter(Boolean);
 }
 
-/**
- * 为特定的生成器提取远程源定义
- * @param {string} format 
- * @param {Array} ruleLines (翻译后的规则行)
- */
 export function getRemoteProviderDefinitions(format, ruleLines) {
-    const providers = {};
-    const usedTags = new Set();
+    if (format !== 'clash') return {};
 
-    ruleLines.forEach(line => {
-        if (format === 'clash' && line.type === 'rule-provider') {
-            usedTags.add(line.provider);
-        } else if ((format === 'singbox' || format === 'sing-box') && line.type === 'rule_set') {
-            usedTags.add(line.tag);
-        }
-    });
+    const usedTags = new Set(ruleLines
+        .filter(line => line.type === 'rule-provider')
+        .map(line => line.provider));
 
-    usedTags.forEach(tag => {
-        const source = REMOTE_SOURCES[tag];
-        if (!source) return;
-
-        if (format === 'clash') {
-            providers[tag] = {
-                type: 'http',
-                behavior: 'classical',
-                url: source.clash,
-                path: `./ruleset/${tag}.yaml`,
-                interval: 86400
-            };
-        } else if (format === 'singbox' || format === 'sing-box') {
-            providers[tag] = {
-                tag: tag,
-                type: 'remote',
-                format: 'source',
-                url: source.singbox,
-                download_detour: 'DIRECT'
-            };
-        }
-    });
-
-    return providers;
+    return Object.fromEntries([...usedTags]
+        .filter(tag => Object.hasOwn(REMOTE_SOURCES, tag))
+        .map(tag => [tag, {
+            type: 'http',
+            behavior: 'classical',
+            url: REMOTE_SOURCES[tag].clash,
+            path: `./ruleset/${tag}.yaml`,
+            interval: 86400
+        }]));
 }

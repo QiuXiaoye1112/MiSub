@@ -48,7 +48,7 @@ describe('User-Agent Utils', () => {
     describe('determineTargetFormat', () => {
         it('should prioritize URL search params', () => {
             const params = new URLSearchParams('?target=singbox');
-            expect(determineTargetFormat('Clash/1.0', params)).toBe('singbox');
+            expect(determineTargetFormat('Clash/1.0', params)).toBe('unsupported');
 
             const params2 = new URLSearchParams('?clash=1');
             expect(determineTargetFormat('Other/1.0', params2)).toBe('clash');
@@ -67,16 +67,16 @@ describe('User-Agent Utils', () => {
             expect(determineTargetFormat('Clash.Meta/1.0', params)).toBe('clash');
             expect(determineTargetFormat('ClashVerge/1.0', params)).toBe('clash');
             expect(determineTargetFormat('Shadowrocket/2.0', params)).toBe('base64');
-            expect(determineTargetFormat('sing-box/1.0', params)).toBe('singbox');
-            expect(determineTargetFormat('Egern/1.0.73 (iPhone; iOS 17.0)', params)).toBe('egern');
-            expect(determineTargetFormat('Quantumult X', params)).toBe('quanx');
-            expect(determineTargetFormat('Loon/2.1', params)).toBe('loon');
+            expect(determineTargetFormat('sing-box/1.0', params)).toBe('unsupported');
+            expect(determineTargetFormat('Egern/1.0.73 (iPhone; iOS 17.0)', params)).toBe('unsupported');
+            expect(determineTargetFormat('Quantumult X', params)).toBe('unsupported');
+            expect(determineTargetFormat('Loon/2.1', params)).toBe('unsupported');
         });
 
-        it('should treat Yuetu Android clients as Clash-compatible', () => {
+        it('should reject retired Yuetu clients instead of sending the wrong format', () => {
             const params = new URLSearchParams('');
-            expect(determineTargetFormat('月兔/v2.0.9 Platform/android', params)).toBe('clash');
-            expect(determineTargetFormat('Yuetu/v2.0.9 Platform/android', params)).toBe('clash');
+            expect(determineTargetFormat('月兔/v2.0.9 Platform/android', params)).toBe('unsupported');
+            expect(determineTargetFormat('Yuetu/v2.0.9 Platform/android', params)).toBe('unsupported');
         });
 
         it('should treat Clash-Party default User-Agent as Clash-compatible', () => {

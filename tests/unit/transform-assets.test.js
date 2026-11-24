@@ -25,7 +25,7 @@ describe('Transform assets', () => {
     it('should include the minimal builtin preset', () => {
         const asset = getTransformAssetByUrl('builtin:clash_misub_minimal');
         expect(asset?.sourceType).toBe('builtin-preset');
-        expect(asset?.compatibleClients).toContain('surge');
+        expect(asset?.compatibleClients).toContain('clash');
     });
 
     it('should expose only builtin presets that exist in the backend registry', () => {

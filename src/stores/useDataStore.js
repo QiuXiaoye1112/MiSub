@@ -12,6 +12,7 @@ const isDev = import.meta.env.DEV;
 
 // Initialize Cache
 const dataCache = createStorageCache('misub_data_cache', TIMING.CACHE_TTL_MS);
+const getSubscriptionRefId = ref => ref && typeof ref === 'object' ? ref.id : ref;
 
 export const useDataStore = defineStore('data', () => {
     const { showToast } = useToastStore();
@@ -270,6 +271,18 @@ export const useDataStore = defineStore('data', () => {
         }
     }
 
+    function replaceManualNodeReferences(replacements) {
+        if (!replacements?.size) return;
+
+        profiles.value = profiles.value.map(profile => {
+            const current = profile.manualNodes;
+            if (!Array.isArray(current) || !current.some(id => replacements.has(id))) return profile;
+
+            const manualNodes = [...new Set(current.map(id => replacements.get(id) ?? id))];
+            return { ...profile, manualNodes };
+        });
+    }
+
     function removeSubscriptionFromProfiles(subIds) {
         const idsToRemove = Array.isArray(subIds) ? new Set(subIds) : new Set([subIds]);
         if (idsToRemove.size === 0) return;
@@ -278,7 +291,7 @@ export const useDataStore = defineStore('data', () => {
         profiles.value.forEach(profile => {
             if (Array.isArray(profile.subscriptions) && profile.subscriptions.length > 0) {
                 const originalLength = profile.subscriptions.length;
-                profile.subscriptions = profile.subscriptions.filter(id => !idsToRemove.has(id));
+                profile.subscriptions = profile.subscriptions.filter(ref => !idsToRemove.has(getSubscriptionRefId(ref)));
                 if (profile.subscriptions.length !== originalLength) {
                     modified = true;
                 }
@@ -325,14 +338,16 @@ export const useDataStore = defineStore('data', () => {
             // 2. 处理机场订阅引用
             if (Array.isArray(profile.subscriptions) && profile.subscriptions.length > 0) {
                 const originalLength = profile.subscriptions.length;
-                const seenIds = new Set();
-                profile.subscriptions = profile.subscriptions.filter(id => {
-                    if (validIds.has(id) && !seenIds.has(id)) {
-                        seenIds.add(id);
-                        return true;
+                const sources = new Map();
+                for (const ref of profile.subscriptions) {
+                    const id = getSubscriptionRefId(ref);
+                    if (!validIds.has(id)) continue;
+                    const earlier = sources.get(id);
+                    if (!sources.has(id) || (typeof earlier === 'string' && typeof ref === 'object')) {
+                        sources.set(id, ref);
                     }
-                    return false;
-                });
+                }
+                profile.subscriptions = [...sources.values()];
                 if (profile.subscriptions.length !== originalLength) {
                     modified = true;
                 }
@@ -390,6 +405,7 @@ export const useDataStore = defineStore('data', () => {
         overwriteProfiles,
         removeProfile,
         removeManualNodeFromProfiles,
+        replaceManualNodeReferences,
         removeSubscriptionFromProfiles,
         markDirty,
         clearDirty

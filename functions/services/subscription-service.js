@@ -1,4 +1,5 @@
 import { compilePriorityFilter } from '../../src/shared/priority-rules.js';
+import { isHttpProxyNodeUrl, isRemoteSubscriptionEntry } from '../../src/shared/source-entry.js';
 /**
  * 订阅处理服务
  * @author MiSub Team
@@ -35,7 +36,12 @@ const REAL_PROXY_PROTOCOLS = [
     'tuic://',
     'anytls://',
     'socks5://',
-    'socks://'
+    'socks://',
+    'snell://',
+    'wireguard://',
+    'naive+http://',
+    'naive+https://',
+    'naive+quic://'
 ];
 
 /**
@@ -45,7 +51,7 @@ export function isRealProxyNode(node) {
     if (typeof node !== 'string') return false;
     const trimmed = node.trim().toLowerCase();
     if (!trimmed) return false;
-    return REAL_PROXY_PROTOCOLS.some(protocol => trimmed.startsWith(protocol));
+    return REAL_PROXY_PROTOCOLS.some(protocol => trimmed.startsWith(protocol)) || isHttpProxyNodeUrl(node);
 }
 
 /**
@@ -296,7 +302,7 @@ const prependGroupName = profilePrefixSettings?.prependGroupName ?? false;
     // 重构后的手动节点处理逻辑
     const manualSubSourceGroups = misubs.filter(sub => {
         const url = typeof sub?.url === 'string' ? sub.url.trim() : '';
-        return Boolean(url) && !url.toLowerCase().startsWith('http');
+        return Boolean(url) && !isRemoteSubscriptionEntry(sub);
     });
 
     let manualProcessedLines = [];
@@ -326,7 +332,7 @@ const prependGroupName = profilePrefixSettings?.prependGroupName ?? false;
     }
     const processedManualNodes = manualProcessedLines.join('\n');
 
-    const httpSubs = misubs.filter(sub => sub && sub.url && sub.url.toLowerCase().startsWith('http'));
+    const httpSubs = misubs.filter(isRemoteSubscriptionEntry);
     const limiter = createConcurrencyLimiter(FETCH_CONFIG.CONCURRENCY);
 
     /**

@@ -5,12 +5,14 @@
 
 export const SUBSCRIPTION_FORMATS = {
     BASE64: 'base64',
-    CLASH: 'clash',
-    SURGE: 'surge',
-    LOON: 'loon',
-    QUANX: 'quanx',
-    SINGBOX: 'singbox'
+    CLASH: 'clash'
 };
+
+export const SUBSCRIPTION_CLIENT_CHOICES = [
+    { id: 'clash', name: 'Clash / Mihomo', target: SUBSCRIPTION_FORMATS.CLASH },
+    { id: 'v2ray', name: 'V2Ray', target: SUBSCRIPTION_FORMATS.BASE64 },
+    { id: 'shadowrocket', name: '小火箭 / Shadowrocket', target: SUBSCRIPTION_FORMATS.BASE64 }
+];
 
 export const NODE_PROTOCOLS = {
     SS: 'ss',
@@ -27,25 +29,13 @@ export const NODE_PROTOCOLS = {
 };
 
 export const USER_AGENT_MAPPING = [
-    // Mihomo/Meta 核心的客户端 - 需要clash格式
+    ['flclash', SUBSCRIPTION_FORMATS.CLASH],
     ['flyclash', SUBSCRIPTION_FORMATS.CLASH],
     ['mihomo', SUBSCRIPTION_FORMATS.CLASH],
     ['clash.meta', SUBSCRIPTION_FORMATS.CLASH],
     ['clash-verge', SUBSCRIPTION_FORMATS.CLASH],
-    ['meta', SUBSCRIPTION_FORMATS.CLASH],
-
-    // 其他客户端
-    ['stash', SUBSCRIPTION_FORMATS.CLASH],
-    ['nekoray', SUBSCRIPTION_FORMATS.CLASH],
-    ['sing-box', SUBSCRIPTION_FORMATS.SINGBOX],
     ['shadowrocket', SUBSCRIPTION_FORMATS.BASE64],
-    ['v2rayn', SUBSCRIPTION_FORMATS.BASE64],
     ['v2rayng', SUBSCRIPTION_FORMATS.BASE64],
-    ['surge', SUBSCRIPTION_FORMATS.SURGE],
-    ['loon', SUBSCRIPTION_FORMATS.LOON],
-    ['quantumult%20x', SUBSCRIPTION_FORMATS.QUANX],
-    ['quantumult', SUBSCRIPTION_FORMATS.QUANX],
-
-    // 最后才匹配通用的 clash，作为向下兼容
+    ['v2rayn', SUBSCRIPTION_FORMATS.BASE64],
     ['clash', SUBSCRIPTION_FORMATS.CLASH]
 ];

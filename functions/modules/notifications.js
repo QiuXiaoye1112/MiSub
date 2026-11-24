@@ -4,6 +4,7 @@
  * 核心发送逻辑已抽离至 functions/services/notification-service.js
  */
 
+import { isRemoteSubscriptionEntry } from '../../src/shared/source-entry.js';
 import { formatBytes } from './utils.js';
 import { KV_KEY_SUBS, KV_KEY_SETTINGS, DEFAULT_SETTINGS, SYSTEM_CONSTANTS } from './config.js';
 // 导入核心通知服务及工具
@@ -120,7 +121,7 @@ export async function handleCronTrigger(env) {
     const allSubs = JSON.parse(JSON.stringify(originalSubs));
     const settings = await storageAdapter.get(KV_KEY_SETTINGS) || DEFAULT_SETTINGS;
 
-    const httpSubscriptions = allSubs.filter(sub => sub.url.startsWith('http') && sub.enabled);
+    const httpSubscriptions = allSubs.filter(sub => isRemoteSubscriptionEntry(sub) && sub.enabled);
 
     console.info(`[Cron] Starting parallel update for ${httpSubscriptions.length} subscriptions`);
     const startTime = Date.now();

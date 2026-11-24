@@ -3,6 +3,7 @@
  * 处理各种API请求
  */
 
+import { isRemoteSubscriptionEntry } from '../../src/shared/source-entry.js';
 import { StorageFactory, SettingsCache, STORAGE_TYPES } from '../storage-adapter.js';
 import { getCookieSecret, getAdminPassword, setAdminPassword, isUsingDefaultPassword, createJsonResponse, createErrorResponse, migrateProfileIds } from './utils.js';
 import { authMiddleware, handleLogin, handleLogout, createUnauthorizedResponse } from './auth-middleware.js';
@@ -302,7 +303,7 @@ export async function handleMisubsSave(request, env) {
         if (finalMisubs && finalMisubs.length > 0) {
             try {
                 const notificationPromises = finalMisubs
-                    .filter(sub => sub && sub.url && sub.url.startsWith('http'))
+                    .filter(isRemoteSubscriptionEntry)
                     .map(sub => checkAndNotify(sub, settings, env).catch(notifyError => {
                         console.warn('[API] Notification failed for subscription:', sub?.name || sub?.url, notifyError);
                     }));

@@ -43,6 +43,83 @@ describe('handleMisubRequest regression coverage', () => {
         vi.restoreAllMocks();
     });
 
+    it.each(['Shadowrocket', 'v2rayN', 'v2rayNG'])('exports compatible raw subscription for %s', async userAgent => {
+        const key = Buffer.alloc(32, 255).toString('base64');
+        const ss = 'ss://2022-blake3-aes-256-gcm:' + key + ':' + key + '@node.example:443#ss';
+        const http = 'https://http.example:8443#http';
+        const subscriptions = [
+            { id: 'ss', name: 'ss', enabled: true, url: ss },
+            { id: 'http', name: 'http', enabled: true, url: http, isManualNode: true }
+        ];
+        createAdapter.mockReturnValue(createStorageAdapter({
+            settings: { mytoken: 'stable-token', enableTrafficNode: false }, subscriptions
+        }));
+        const fetchNode = vi.fn();
+        vi.stubGlobal('fetch', fetchNode);
+        const { handleMisubRequest } = await import('../../functions/modules/subscription/main-handler.js');
+        const response = await handleMisubRequest({
+            request: new Request('https://misub.example/stable-token?refresh=1', {
+                headers: { 'User-Agent': userAgent }
+            }),
+            env: {}, waitUntil: vi.fn()
+        });
+        expect(response.status).toBe(200);
+        const nodes = Buffer.from(await response.text(), 'base64').toString();
+        expect(nodes).toContain('ss://2022-blake3-aes-256-gcm:' + encodeURIComponent(key + ':' + key) + '@node.example:443');
+        expect(nodes).toContain(http.split('#')[0] + '#');
+        expect(fetchNode).not.toHaveBeenCalled();
+    });
+
+    it('keeps the three live protocol families in FlClash YAML', async () => {
+        const id = '00000000-0000-4000-8000-000000000001';
+        const key = Buffer.alloc(32, 255).toString('base64');
+        const vmess = Buffer.from(JSON.stringify({
+            v: '2', ps: 'vmess', add: 'vmess.example', port: 443, id, aid: 0,
+            net: 'ws', path: '/test', tls: 'tls'
+        })).toString('base64');
+        const subscriptions = [
+            { id: 'ss', name: 'ss', enabled: true, url: 'ss://2022-blake3-aes-256-gcm:' + key + ':' + key + '@ss.example:443#ss' },
+            { id: 'vless', name: 'vless', enabled: true, url: 'vless://' + id + '@vless.example:443?type=tcp&security=reality#vless' },
+            { id: 'vmess', name: 'vmess', enabled: true, url: 'vmess://' + vmess }
+        ];
+        createAdapter.mockReturnValue(createStorageAdapter({
+            settings: { mytoken: 'stable-token', enableTrafficNode: false }, subscriptions
+        }));
+        const { handleMisubRequest } = await import('../../functions/modules/subscription/main-handler.js');
+        const response = await handleMisubRequest({
+            request: new Request('https://misub.example/stable-token?refresh=1', {
+                headers: { 'User-Agent': 'FlClash' }
+            }),
+            env: {}, waitUntil: vi.fn()
+        });
+        const yaml = (await import('js-yaml')).default;
+        expect(response.status).toBe(200);
+        expect(response.headers.get('Content-Type')).toContain('yaml');
+        const nodes = yaml.load(await response.text()).proxies;
+        expect(nodes.map(node => node.type).sort()).toEqual(['ss', 'vless', 'vmess']);
+        expect(nodes.find(node => node.type === 'ss').password).toBe(key + ':' + key);
+    });
+
+    it.each([
+        ['sing-box', ''], ['Surge/5.0', ''], ['Loon', ''],
+        ['Quantumult X', ''], ['Egern/1.0', ''], ['Clash', '&target=singbox'],
+        ['Clash', '&target=surge'], ['curl', '&quanx=1']
+    ])('rejects retired subscription destinations (%s %s) without fetching sources', async (ua, params) => {
+        createAdapter.mockReturnValue(createStorageAdapter({
+            settings: { mytoken: 'stable-token' },
+            subscriptions: [{ id: 'remote', name: 'Remote', enabled: true, url: 'https://airport.example/sub' }]
+        }));
+        const fetchSource = vi.fn();
+        vi.stubGlobal('fetch', fetchSource);
+        const { handleMisubRequest } = await import('../../functions/modules/subscription/main-handler.js');
+        const response = await handleMisubRequest({
+            request: new Request('https://misub.example/stable-token?refresh=1' + params, { headers: { 'User-Agent': ua } }),
+            env: {}, waitUntil: vi.fn()
+        });
+        expect(response.status).toBe(406);
+        expect(fetchSource).not.toHaveBeenCalled();
+    });
+
     it('uses the real storage adapter for per-subscription protective node cache', async () => {
         const subscriptions = [{
             id: 'sub-a',
@@ -82,7 +159,7 @@ describe('handleMisubRequest regression coverage', () => {
         );
     });
 
-    it('keeps external converter data-source requests in nodes format instead of UA fallback format', async () => {
+    it('uses built-in rendering despite old external settings and keeps the explicit raw node endpoint', async () => {
         const subscriptions = [{
             id: 'sub-a',
             name: '机场A',
@@ -109,14 +186,12 @@ describe('handleMisubRequest regression coverage', () => {
             env: {},
             waitUntil: vi.fn()
         });
-        const redirectUrl = new URL(initialResponse.headers.get('Location'));
-        const dataSourceUrl = redirectUrl.searchParams.get('url');
-
-        expect(initialResponse.status).toBe(302);
-        expect(dataSourceUrl).toContain('target=nodes');
+        expect(initialResponse.status).toBe(200);
+        expect(initialResponse.headers.get('Location')).toBeNull();
+        expect(initialResponse.headers.get('X-MiSub-Mode')).toBe('builtin-clash');
 
         const dataSourceResponse = await handleMisubRequest({
-            request: new Request(dataSourceUrl, { headers: { 'User-Agent': 'subconverter/v0.9' } }),
+            request: new Request('https://misub.example/stable-token?target=nodes', { headers: { 'User-Agent': 'curl' } }),
             env: {},
             waitUntil: vi.fn()
         });

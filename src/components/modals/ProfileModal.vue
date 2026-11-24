@@ -1,4 +1,5 @@
 <script setup>
+import { isRemoteSubscriptionEntry } from '../../shared/source-entry.js';
 import { ref, watch, computed } from 'vue';
 import Modal from '../forms/Modal.vue';
 import ProfileForm from './ProfileModal/ProfileForm.vue';
@@ -86,10 +87,7 @@ const countryCodeMap = {
 };
 
 const filteredSubscriptions = computed(() => {
-  // Only consider items with valid http/https URLs as "Subscriptions"
-  const validSubs = props.allSubscriptions.filter(sub =>
-    sub.url && /^https?:\/\//.test(sub.url)
-  );
+  const validSubs = props.allSubscriptions.filter(isRemoteSubscriptionEntry);
 
   if (!subscriptionSearchTerm.value) {
     return validSubs;

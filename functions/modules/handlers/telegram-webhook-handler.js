@@ -23,6 +23,7 @@
  */
 
 import { StorageFactory } from '../../storage-adapter.js';
+import { isHttpProxyNodeUrl, isHttpUrl, isRemoteSubscriptionEntry } from '../../../src/shared/source-entry.js';
 import { clearAllNodeCaches } from '../../services/node-cache-service.js';
 import { createJsonResponse, escapeHtml } from '../utils.js';
 import { KV_KEY_SUBS, KV_KEY_PROFILES, KV_KEY_SETTINGS } from '../config.js';
@@ -173,6 +174,10 @@ function extractNodeUrls(text) {
 
     for (const line of lines) {
         const trimmed = line.trim();
+        if (isHttpProxyNodeUrl(trimmed)) {
+            urls.push(trimmed);
+            continue;
+        }
         const lowerTrimmed = trimmed.toLowerCase();
         for (const protocol of protocols) {
             if (lowerTrimmed.startsWith(protocol)) {
@@ -551,10 +556,10 @@ async function handleListCommand(chatId, userId, env, page = 0, type = 'all', me
         let userNodes = allNodes;
         let title = '列表';
         if (type === 'node') {
-            userNodes = allNodes.filter(n => !/^https?:\/\//i.test(n.url || ''));
+            userNodes = allNodes.filter(n => !isRemoteSubscriptionEntry(n));
             title = '\uD83D\uDE80 节点列表'; // 🚀
         } else if (type === 'sub') {
-            userNodes = allNodes.filter(n => /^https?:\/\//i.test(n.url || ''));
+            userNodes = allNodes.filter(n => isRemoteSubscriptionEntry(n));
             title = '\uD83D\uDCE1 订阅列表'; // 📡
         }
 
@@ -598,7 +603,7 @@ async function handleListCommand(chatId, userId, env, page = 0, type = 'all', me
         for (let i = startIdx; i < endIdx; i++) {
             const node = userNodes[i];
             const nodeUrl = node.url || '';
-            const isSub = /^https?:\/\//i.test(nodeUrl);
+            const isSub = isRemoteSubscriptionEntry(node);
 
             let protocol = '未知';
             if (isSub) {
@@ -627,7 +632,7 @@ async function handleListCommand(chatId, userId, env, page = 0, type = 'all', me
             // 如果是混合列表('all'), 检测URL; 如果明确是 'sub', 则就是sub.
             // 但 handleListCommand 的 type 参数已经区分了 'node', 'sub', 'all'.
             // 这里我们尽量明确:
-            const actionPrefix = (type === 'sub' || (type === 'all' && /^https?:\/\//i.test(userNodes[i].url || '')))
+            const actionPrefix = (type === 'sub' || (type === 'all' && isRemoteSubscriptionEntry(userNodes[i])))
                 ? 'node_action_sub_'
                 : 'node_action_node_';
 
@@ -693,7 +698,7 @@ async function handleStatsCommand(chatId, userId, env, requestCache = null) {
         const protocolCounts = {};
 
         userNodes.forEach(node => {
-            const isSub = /^https?:\/\//i.test(node.url);
+            const isSub = isRemoteSubscriptionEntry(node);
 
             if (isSub) {
                 subCount++;
@@ -1393,7 +1398,7 @@ async function handleImportCommand(chatId, userId, args, env) {
         let nodeUrls = [];
 
         // 判断是订阅链接还是 Base64
-        if (input.startsWith('http://') || input.startsWith('https://')) {
+        if (isHttpUrl(input) && !isHttpProxyNodeUrl(input)) {
             // 获取订阅内容
             await sendTelegramMessage(chatId, '⏳ 正在获取订阅内容...', env);
 
@@ -1451,7 +1456,8 @@ async function handleImportCommand(chatId, userId, args, env) {
             const node = {
                 id: generateId(),
                 name: extractNodeName(url),
-                url: url,
+                url,
+                isManualNode: true,
                 enabled: true,
                 source: 'telegram',
                 telegram_user_id: userId,
@@ -1771,7 +1777,7 @@ async function handleNodeInput(chatId, text, userId, env, requestCache = null) {
         // 2. 如果未识别到节点，检查是否为 HTTP/HTTPS 订阅链接
         if (nodeUrls.length === 0) {
             const trimmedText = text.trim();
-            if (/^https?:\/\//i.test(trimmedText)) {
+            if (isHttpUrl(trimmedText)) {
                 // 简单的 URL 验证
                 try {
                     new URL(trimmedText);
@@ -1810,22 +1816,19 @@ async function handleNodeInput(chatId, text, userId, env, requestCache = null) {
                 continue;
             }
 
-            const isSubscription = /^https?:\/\//i.test(url);
+            const isSubscription = importType === 'subscription';
             const defaultName = isSubscription ? `订阅源 ${new URL(url).hostname}` : extractNodeName(url);
 
             const node = {
                 id: generateId(),
                 name: defaultName,
-                url: url,
+                url,
+                isManualNode: !isSubscription,
                 enabled: true,
                 source: 'telegram',
                 telegram_user_id: userId,
                 created_at: new Date().toISOString()
             };
-
-            // 注意：MiSub 中订阅源也通过 KV_KEY_SUBS 存储
-            // 前端通过 URL 格式区分是“手动节点”还是“订阅源”
-            // 订阅源 -> type: subscription or implied by http protocol
 
             allSubscriptions.unshift(node);
             addedNodes.push(node);
@@ -1864,8 +1867,8 @@ async function handleNodeInput(chatId, text, userId, env, requestCache = null) {
 
             if (targetProfile) {
                 // 分类 ID
-                const subIds = addedNodes.filter(n => /^https?:\/\//i.test(n.url)).map(n => n.id);
-                const nodeIds = addedNodes.filter(n => !/^https?:\/\//i.test(n.url)).map(n => n.id);
+                const subIds = addedNodes.filter(n => isRemoteSubscriptionEntry(n)).map(n => n.id);
+                const nodeIds = addedNodes.filter(n => !isRemoteSubscriptionEntry(n)).map(n => n.id);
 
                 let updated = false;
 
@@ -1903,7 +1906,7 @@ async function handleNodeInput(chatId, text, userId, env, requestCache = null) {
 
         if (addedNodes.length === 1) {
             const node = addedNodes[0];
-            const isSub = /^https?:\/\//i.test(node.url);
+            const isSub = isRemoteSubscriptionEntry(node);
             const typeLabel = isSub ? '📡 订阅源' : '🚀 节点';
 
             message = `✅ <b>${typeLabel}添加成功！</b>\n\n` +
@@ -1920,7 +1923,7 @@ async function handleNodeInput(chatId, text, userId, env, requestCache = null) {
         } else {
             message = `✅ <b>成功添加 ${addedNodes.length} 个项目</b>${ignoreMsg}\n\n`;
             addedNodes.slice(0, 5).forEach((node, index) => {
-                const isSub = /^https?:\/\//i.test(node.url);
+                const isSub = isRemoteSubscriptionEntry(node);
                 const label = isSub ? '[订阅]' : `[${node.url.split('://')[0].toUpperCase()}]`;
                 message += `${index + 1}. ${escapeHtml(node.name)} ${label}\n`;
             });
@@ -2226,10 +2229,10 @@ async function handleCallbackQuery(callbackQuery, env, request, requestCache = n
 
                     if (type === 'sub') {
                         // Must match handleListCommand's filtering logic for 'sub'
-                        targetList = fullList.filter(n => /^https?:\/\//i.test(n.url || ''));
+                        targetList = fullList.filter(n => isRemoteSubscriptionEntry(n));
                     } else {
                         // Must match handleListCommand's filtering logic for 'node'
-                        targetList = fullList.filter(n => !/^https?:\/\//i.test(n.url || ''));
+                        targetList = fullList.filter(n => !isRemoteSubscriptionEntry(n));
                     }
 
                     const profiles = await storageAdapter.getAllProfiles();
@@ -2317,7 +2320,7 @@ async function handleCallbackQuery(callbackQuery, env, request, requestCache = n
 
                     // MUST Use filtered list to match index
                     const allNodes = await getUserNodes(userId, env);
-                    const userNodes = allNodes.filter(n => !/^https?:\/\//i.test(n.url || ''));
+                    const userNodes = allNodes.filter(n => !isRemoteSubscriptionEntry(n));
 
                     const profiles = await storageAdapter.getAllProfiles();
                     const settings = await storageAdapter.get(KV_KEY_SETTINGS) || {};
@@ -2349,7 +2352,7 @@ async function handleCallbackQuery(callbackQuery, env, request, requestCache = n
 
                     // MUST Use filtered list to match index
                     const allNodes = await getUserNodes(userId, env);
-                    const userNodes = allNodes.filter(n => !/^https?:\/\//i.test(n.url || ''));
+                    const userNodes = allNodes.filter(n => !isRemoteSubscriptionEntry(n));
 
                     const profiles = await storageAdapter.getAllProfiles();
                     const settings = await storageAdapter.get(KV_KEY_SETTINGS) || {};
@@ -2377,7 +2380,7 @@ async function handleCallbackQuery(callbackQuery, env, request, requestCache = n
 
                     // MUST Use filtered list
                     const allNodes = await getUserNodes(userId, env);
-                    const subs = allNodes.filter(n => /^https?:\/\//i.test(n.url || ''));
+                    const subs = allNodes.filter(n => isRemoteSubscriptionEntry(n));
 
                     const profiles = await storageAdapter.getAllProfiles();
                     const settings = await storageAdapter.get(KV_KEY_SETTINGS) || {};
@@ -2408,7 +2411,7 @@ async function handleCallbackQuery(callbackQuery, env, request, requestCache = n
 
                     // MUST Use filtered list
                     const allNodes = await getUserNodes(userId, env);
-                    const subs = allNodes.filter(n => /^https?:\/\//i.test(n.url || ''));
+                    const subs = allNodes.filter(n => isRemoteSubscriptionEntry(n));
 
                     const profiles = await storageAdapter.getAllProfiles();
                     const settings = await storageAdapter.get(KV_KEY_SETTINGS) || {};
@@ -2433,7 +2436,7 @@ async function handleCallbackQuery(callbackQuery, env, request, requestCache = n
                     const idx = parseInt(data.replace('copy_sub_', ''));
                     // MUST Use filtered list
                     const allNodes = await getUserNodes(userId, env);
-                    const subs = allNodes.filter(n => /^https?:\/\//i.test(n.url || ''));
+                    const subs = allNodes.filter(n => isRemoteSubscriptionEntry(n));
 
                     if (idx >= 0 && idx < subs.length) {
                         const subUrl = subs[idx].url;
@@ -2456,9 +2459,9 @@ async function handleCallbackQuery(callbackQuery, env, request, requestCache = n
                     let fullList = await getUserNodes(userId, env);
                     let targetList = [];
                     if (isSub) {
-                        targetList = fullList.filter(n => /^https?:\/\//i.test(n.url || ''));
+                        targetList = fullList.filter(n => isRemoteSubscriptionEntry(n));
                     } else {
-                        targetList = fullList.filter(n => !/^https?:\/\//i.test(n.url || ''));
+                        targetList = fullList.filter(n => !isRemoteSubscriptionEntry(n));
                     }
 
                     if (idx >= 0 && idx < targetList.length) {
@@ -2553,10 +2556,10 @@ async function handleCallbackQuery(callbackQuery, env, request, requestCache = n
                     let targetItem = null;
 
                     if (type === 'sub') {
-                        const subs = allNodes.filter(n => /^https?:\/\//i.test(n.url || ''));
+                        const subs = allNodes.filter(n => isRemoteSubscriptionEntry(n));
                         if (idx >= 0 && idx < subs.length) targetItem = subs[idx];
                     } else {
-                        const nodes = allNodes.filter(n => !/^https?:\/\//i.test(n.url || ''));
+                        const nodes = allNodes.filter(n => !isRemoteSubscriptionEntry(n));
                         if (idx >= 0 && idx < nodes.length) targetItem = nodes[idx];
                     }
 

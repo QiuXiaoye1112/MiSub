@@ -1,4 +1,5 @@
 // FILE: src/composables/useManualNodes.js
+import { isRemoteSubscriptionEntry } from '../shared/source-entry.js';
 import { ref, computed, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useDataStore } from '../stores/useDataStore.js';
@@ -14,7 +15,7 @@ export function useManualNodes(markDirty) {
   const dataStore = useDataStore();
   const { subscriptions: allSubscriptions } = storeToRefs(dataStore);
 
-  // Manual Nodes are items in subscriptions that are NOT http/https
+  // Manual nodes share the list with remote subscription sources.
   // We filter from the shared store state
   // [FIX] 添加更严格的验证,确保只识别有效的手工节点
   const manualNodes = computed(() => {
@@ -107,6 +108,7 @@ export function useManualNodes(markDirty) {
   function addNode(node) {
     const normalizedNode = {
       ...node,
+      isManualNode: true,
       group: normalizeManualNodeGroupName(node.group)
     };
     if (!normalizedNode.name) {
@@ -121,6 +123,7 @@ export function useManualNodes(markDirty) {
   function updateNode(updatedNode) {
     const normalizedNode = {
       ...updatedNode,
+      isManualNode: true,
       group: normalizeManualNodeGroupName(updatedNode.group)
     };
     // Update in shared store
@@ -161,7 +164,7 @@ export function useManualNodes(markDirty) {
     const normalizedGroupName = normalizeManualNodeGroupName(groupName);
     // Reverse insert so they appear in correct order when unshifted
     for (let i = nodes.length - 1; i >= 0; i--) {
-      const node = { ...nodes[i] };
+      const node = { ...nodes[i], isManualNode: true };
       node.group = normalizeManualNodeGroupName(normalizedGroupName || node.group);
       dataStore.addSubscription(node);
     }
@@ -176,6 +179,7 @@ export function useManualNodes(markDirty) {
       return;
     }
 
+    dataStore.replaceManualNodeReferences(plan.replacements);
     plan.removeNodes.forEach(node => dataStore.removeSubscription(node.id));
     showToast(`成功移除 ${plan.removeNodes.length} 个重复节点，请记得保存。`, 'success');
     markDirty();
@@ -215,7 +219,7 @@ export function useManualNodes(markDirty) {
 
   function reorderManualNodes(newOrder) {
     // 1. Get all Subscriptions (to preserve them)
-    const currentSubscriptions = (allSubscriptions.value || []).filter(item => item.url && /^https?:\/\//.test(item.url));
+    const currentSubscriptions = (allSubscriptions.value || []).filter(isRemoteSubscriptionEntry);
 
     // 2. Combine Existing Subscriptions + New Ordered Manual Nodes
     // Logic: Manual Nodes at top, Subscriptions at bottom

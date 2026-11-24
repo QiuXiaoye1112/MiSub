@@ -287,6 +287,11 @@ function parseTrojanUrl(url) {
             }
         }
 
+        if (network === 'grpc') {
+            const serviceName = params.get('serviceName') || params.get('service_name') || params.get('grpc-service-name');
+            if (serviceName) proxy['grpc-opts'] = { 'grpc-service-name': serviceName };
+        }
+
         // SNI (支持 sni 和 peer 两种参数名，Shadowrocket 使用 peer)
         if (params.get('sni')) {
             proxy.servername = params.get('sni');
@@ -443,8 +448,18 @@ function normalizeSsPluginOption(key, value) {
 
 function parseSsPlugin(pluginStr) {
     if (!pluginStr) return null;
-    // 插件参数内部通常用分号分隔
-    const parts = pluginStr.split(';');
+    // Split on unescaped semicolons so SIP003 option values survive.
+    const parts = [''];
+    for (let i = 0; i < pluginStr.length; i++) {
+        const ch = pluginStr[i];
+        if (ch === '\\' && i + 1 < pluginStr.length) {
+            parts[parts.length - 1] += ch + pluginStr[++i];
+        } else if (ch === ';') {
+            parts.push('');
+        } else {
+            parts[parts.length - 1] += ch;
+        }
+    }
     const name = parts[0];
     const opts = {};
     for (let i = 1; i < parts.length; i++) {
@@ -458,7 +473,7 @@ function parseSsPlugin(pluginStr) {
             const key = item.substring(0, eqIndex);
             let val = item.substring(eqIndex + 1);
             // 处理 SIP002 转义：\= -> =, \; -> ;, \? -> ?
-            val = val.replace(/\\=/g, '=').replace(/\\;/g, ';').replace(/\\\?/g, '?').replace(/\\:/g, ':');
+            val = val.replace(/\\([\\;=?:])/g, '$1');
             // 尝试处理布尔值字符串
             if (val === 'true') val = true;
             if (val === 'false') val = false;
@@ -1048,45 +1063,47 @@ function parseAnytlsUrl(url) {
  * @param {string} url - HTTPS URL
  * @returns {Object|null} Clash 代理对象
  */
+function parseHysteriaV1Url(url) {
+    try {
+        const parsed = new URL(url);
+        const params = parsed.searchParams;
+        const password = decodeURIComponent(parsed.username) || params.get('auth') || params.get('auth-str');
+        const server = parsed.hostname.replace(/^\[|\]$/g, '');
+        const port = Number(parsed.port || 443);
+        if (!server || !password) return null;
+        const proxy = { name: extractName(url) || 'Hysteria', type: 'hysteria', server, port, 'auth-str': password };
+        for (const [field, aliases] of Object.entries({
+            up: ['up', 'up-mbps', 'upmbps'], down: ['down', 'down-mbps', 'downmbps'],
+            sni: ['sni', 'peer'], protocol: ['protocol'], obfs: ['obfsParam', 'obfs-password', 'obfs']
+        })) {
+            const value = aliases.map(key => params.get(key)).find(Boolean);
+            if (value) proxy[field] = value;
+        }
+        if (params.get('alpn')) proxy.alpn = params.get('alpn').split(',');
+        if (params.get('insecure') === '1' || params.get('allowInsecure') === '1') proxy['skip-cert-verify'] = true;
+        return proxy;
+    } catch {
+        return null;
+    }
+}
+
 function parseHttpsUrl(url) {
     try {
-        // https://username:password@server:port?params#name
-        const body = url.substring(8);
-        const atIndex = body.indexOf('@');
-        if (atIndex === -1) return null;
-
-        let userInfo = body.substring(0, atIndex);
-        let serverPart = body.substring(atIndex + 1);
-
-        const queryIndex = serverPart.indexOf('?');
-        const hashIndex = serverPart.indexOf('#');
-        if (queryIndex !== -1) {
-            serverPart = serverPart.substring(0, queryIndex);
-        } else if (hashIndex !== -1) {
-            serverPart = serverPart.substring(0, hashIndex);
-        }
-
-        const { server, port } = parseHostPort(serverPart);
-        const params = parseQueryParams(url);
+        const parsed = new URL(url);
+        if ((parsed.pathname && parsed.pathname !== '/') || !parsed.hostname) return null;
+        const secure = parsed.protocol === 'https:';
+        const server = parsed.hostname.replace(/^\[|\]$/g, '');
+        const port = Number(parsed.port || (secure ? 443 : 80));
+        const params = parsed.searchParams;
         const name = extractName(url);
 
-        let username = '';
-        let password = '';
-        const colonIndex = userInfo.indexOf(':');
-        if (colonIndex !== -1) {
-            username = decodeURIComponent(userInfo.substring(0, colonIndex));
-            password = decodeURIComponent(userInfo.substring(colonIndex + 1));
-        } else {
-            username = decodeURIComponent(userInfo);
-        }
-
         const proxy = {
-            name: name || `HTTPS-${server}`,
-            type: 'https',
+            name: name || `HTTP${secure ? 'S' : ''}-${server}`,
+            type: secure ? 'https' : 'http',
             server,
             port,
-            username,
-            password
+            username: decodeURIComponent(parsed.username),
+            password: decodeURIComponent(parsed.password)
         };
 
         if (params.get('sni')) {
@@ -1291,6 +1308,8 @@ export function urlToClashProxy(url) {
         return parseSsUrl(url);
     } else if (lowerUrl.startsWith('hysteria2://') || lowerUrl.startsWith('hy2://')) {
         return parseHysteria2Url(url);
+    } else if (lowerUrl.startsWith('hysteria://')) {
+        return parseHysteriaV1Url(url);
     } else if (lowerUrl.startsWith('tuic://')) {
         return parseTuicUrl(url);
     } else if (lowerUrl.startsWith('snell://')) {
@@ -1299,7 +1318,7 @@ export function urlToClashProxy(url) {
         return parseWireguardUrl(url);
     } else if (lowerUrl.startsWith('anytls://')) {
         return parseAnytlsUrl(url);
-    } else if (lowerUrl.startsWith('https://')) {
+    } else if (lowerUrl.startsWith('https://') || lowerUrl.startsWith('http://')) {
         return parseHttpsUrl(url);
     } else if (lowerUrl.startsWith('socks5://')) {
         return parseSocks5Url(url);

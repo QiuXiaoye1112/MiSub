@@ -1,3 +1,4 @@
+import { isRemoteSubscriptionEntry } from '../../../src/shared/source-entry.js';
 import { StorageFactory } from '../../storage-adapter.js';
 import { createJsonResponse } from '../utils.js';
 import { parseNodeInfo } from '../utils/geo-utils.js';
@@ -26,7 +27,7 @@ export async function handleSingleSubscriptionMode(request, env, subscriptionId,
     }
 
     // 检查是否为手工节点
-    if (!subscription.url.startsWith('http')) {
+    if (!isRemoteSubscriptionEntry(subscription)) {
         // 手工节点：直接解析节点URL
         const nodeInfo = parseNodeInfo(subscription.url);
         const manualNodeResult = {

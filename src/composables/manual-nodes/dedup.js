@@ -32,7 +32,7 @@ const safeBase64Decode = (input) => {
 const buildSortedQuery = (params) => {
   const items = Array.from(params.entries())
     .sort(([a], [b]) => a.localeCompare(b));
-  return items.length ? `?${items.map(([k, v]) => `${k}=${v}`).join('&')}` : '';
+  return new URLSearchParams(items).toString();
 };
 
 const normalizeUrlForDedup = (url) => {
@@ -68,7 +68,7 @@ const normalizeUrlForDedup = (url) => {
       params.delete('remark');
       params.delete('group');
       params.delete('name');
-      const normalizedQuery = buildSortedQuery(params).replace('?', '');
+      const normalizedQuery = buildSortedQuery(params);
       return normalizedQuery ? `ssr://${base}/?${normalizedQuery}` : `ssr://${base}`;
     }
 
@@ -96,9 +96,8 @@ const normalizeUrlForDedup = (url) => {
     const port = parsed.port || params.get('port') || '';
     const path = parsed.pathname || '';
     const query = buildSortedQuery(params);
-    const auth = username || password ? `${username}:${password}@` : '';
 
-    return `${protocol}//${auth}${host}${port ? `:${port}` : ''}${path}${query}`;
+    return JSON.stringify([protocol, username, password, host, port, path, query]);
   } catch {
     return url;
   }
@@ -128,6 +127,7 @@ export function buildDedupPlan(nodes) {
 
   const removeNodes = [];
   const keepNodes = [];
+  const replacements = new Map();
 
   for (const list of bucket.values()) {
     if (list.length === 1) {
@@ -142,13 +142,17 @@ export function buildDedupPlan(nodes) {
       return a.__index - b.__index;
     });
     keepNodes.push(sorted[0]);
-    removeNodes.push(...sorted.slice(1));
+    for (const duplicate of sorted.slice(1)) {
+      removeNodes.push(duplicate);
+      replacements.set(duplicate.id, sorted[0].id);
+    }
   }
 
   return {
     totalNodes: enrichedNodes.length,
     keepCount: keepNodes.length,
     removeCount: removeNodes.length,
-    removeNodes
+    removeNodes,
+    replacements
   };
 }

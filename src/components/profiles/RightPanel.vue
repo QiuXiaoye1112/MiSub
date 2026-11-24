@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onUnmounted } from 'vue';
 import { useToastStore } from '../../stores/toast.js';
-import { useUIStore } from '../../stores/ui.js';
+import { SUBSCRIPTION_CLIENT_CHOICES } from '../../constants/subscription-formats.js';
 
 const props = defineProps({
   config: Object,
@@ -15,13 +15,12 @@ const props = defineProps({
 const emit = defineEmits(['qrcode']);
 
 const { showToast } = useToastStore();
-const uiStore = useUIStore();
 
 const copied = ref(false);
 let copyTimeout = null;
 
-const formats = ['通用格式', 'Base64', 'Clash', 'Sing-Box', 'Surge', 'Loon'];
-const selectedFormat = ref('通用格式');
+const formats = SUBSCRIPTION_CLIENT_CHOICES;
+const selectedFormat = ref(formats[0]);
 const selectedId = ref('default');
 
 const hasProfiles = computed(() => (props.profiles || []).length > 0);
@@ -76,17 +75,11 @@ const subLink = computed(() => {
   
   const origin = window.location.origin;
   const token = requiredToken.value.value;
-  let baseUrl = selectedId.value === 'default'
+  const baseUrl = selectedId.value === 'default'
     ? `${origin}/${token}`
     : `${origin}/${token}/${selectedId.value}`;
 
-  if (selectedFormat.value === '通用格式') {
-    return baseUrl;
-  }
-  
-  const targetMapping = { 'Sing-Box': 'base64', 'QuanX': 'quanx' };
-  const formatKey = (targetMapping[selectedFormat.value] || selectedFormat.value.toLowerCase());
-  return `${baseUrl}?${formatKey}`;
+  return `${baseUrl}?target=${selectedFormat.value.target}`;
 });
 
 const copyToClipboard = () => {
@@ -141,18 +134,18 @@ onUnmounted(() => {
         <div class="grid gap-2" :class="compact ? 'grid-cols-2' : 'grid-cols-3'">
             <button
               v-for="(format, index) in formats"
-              :key="format"
+              :key="format.id"
               @click="selectedFormat = format"
-              :aria-pressed="selectedFormat === format"
+              :aria-pressed="selectedFormat.id === format.id"
               class="min-h-11 px-3 py-2.5 text-xs font-medium misub-radius-lg border transition-colors flex justify-center items-center text-center list-item-animation"
               :style="{ '--delay-index': index }"
               :class="[
-                selectedFormat === format
+                selectedFormat.id === format.id
                   ? 'bg-primary-600 text-white border-primary-600 shadow-sm shadow-primary-500/30'
                   : 'bg-white/70 dark:bg-gray-800/60 text-gray-700 dark:text-gray-300 border-gray-200/70 dark:border-white/10 hover:bg-white dark:hover:bg-gray-800'
               ]"
             >
-              {{ format }}
+              {{ format.name }}
             </button>
         </div>
       </div>

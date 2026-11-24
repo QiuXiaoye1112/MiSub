@@ -5,10 +5,11 @@
 
 import { generateCombinedNodeList } from './subscription-service.js';
 import { transformBuiltinSubscription } from '../modules/subscription/transformer-factory.js';
-import { renderClashFromIniTemplate, renderSingboxFromIniTemplate, renderSurgeFromIniTemplate, renderLoonFromIniTemplate, renderQuanxFromIniTemplate, renderEgernFromIniTemplate } from '../modules/subscription/template-pipeline.js';
+import { renderClashFromIniTemplate } from '../modules/subscription/template-pipeline.js';
 import { getBuiltinTemplate } from '../modules/subscription/builtin-template-registry.js';
 import { fetchTransformTemplate } from '../modules/subscription/transform-template-cache.js';
 import { base64EncodeUtf8 } from '../modules/utils.js';
+import { serializeUriSubscription } from '../modules/subscription/ss2022-uri-export.js';
 
 function getTemplateExtension(templateUrl) {
     const raw = typeof templateUrl === 'string' ? templateUrl.trim() : '';
@@ -80,7 +81,7 @@ export class ProcessorService {
         // Check for Base64 (simplest case)
         if (targetFormat === 'base64') {
             return {
-                content: base64EncodeUtf8(combinedNodeList),
+                content: base64EncodeUtf8(serializeUriSubscription(combinedNodeList)),
                 contentType: 'text/plain; charset=utf-8',
                 headers: userInfoHeader ? { 'Subscription-Userinfo': userInfoHeader } : {}
             };
@@ -95,7 +96,7 @@ export class ProcessorService {
         if (!builtinProxyContent) {
             // Fallback to raw Base64 if generator fails
             return {
-                content: base64EncodeUtf8(combinedNodeList),
+                content: base64EncodeUtf8(serializeUriSubscription(combinedNodeList)),
                 contentType: 'text/plain; charset=utf-8',
                 headers: userInfoHeader ? { 'Subscription-Userinfo': userInfoHeader } : {}
             };
@@ -105,9 +106,8 @@ export class ProcessorService {
         let contentType = 'text/plain; charset=utf-8';
         const headers = userInfoHeader ? { 'Subscription-Userinfo': userInfoHeader } : {};
 
-        const shouldApplyTemplate = !builtinOptions.hiddifyCompatible;
-        const builtinTemplateEntry = shouldApplyTemplate && templateSource.kind === 'builtin' ? getBuiltinTemplate(templateSource.value) : null;
-        const remoteTemplateUrl = shouldApplyTemplate && templateSource.kind === 'remote' ? templateSource.value : '';
+        const builtinTemplateEntry = templateSource.kind === 'builtin' ? getBuiltinTemplate(templateSource.value) : null;
+        const remoteTemplateUrl = templateSource.kind === 'remote' ? templateSource.value : '';
 
         if (builtinTemplateEntry || remoteTemplateUrl) {
             const templateText = builtinTemplateEntry?.content || await fetchTransformTemplate(storageAdapter, remoteTemplateUrl);
@@ -126,38 +126,16 @@ export class ProcessorService {
                     isMeta: builtinOptions.isMeta
                 };
 
-                switch (targetFormat) {
-                    case 'clash':
-                        finalContent = renderClashFromIniTemplate(templateText, renderParams);
-                        contentType = 'application/x-yaml; charset=utf-8';
-                        break;
-                    case 'singbox':
-                    case 'sing-box':
-                        finalContent = renderSingboxFromIniTemplate(templateText, renderParams);
-                        contentType = 'application/json; charset=utf-8';
-                        break;
-                    case 'surge':
-                    case 'surge&ver=4':
-                        finalContent = renderSurgeFromIniTemplate(templateText, renderParams);
-                        break;
-                    case 'loon':
-                        finalContent = renderLoonFromIniTemplate(templateText, renderParams);
-                        break;
-                    case 'quanx':
-                        finalContent = renderQuanxFromIniTemplate(templateText, renderParams);
-                        break;
-                    case 'egern':
-                        finalContent = renderEgernFromIniTemplate(templateText, renderParams);
-                        contentType = 'application/x-yaml; charset=utf-8';
-                        break;
+                if (targetFormat === 'clash') {
+                    finalContent = renderClashFromIniTemplate(templateText, renderParams);
+                    contentType = 'application/x-yaml; charset=utf-8';
                 }
             }
         }
 
         // Set proper content type for built-in formats if not set by template
         if (contentType === 'text/plain; charset=utf-8') {
-             if (targetFormat === 'clash' || targetFormat === 'egern') contentType = 'application/x-yaml; charset=utf-8';
-             else if (targetFormat === 'singbox' || targetFormat === 'sing-box') contentType = 'application/json; charset=utf-8';
+            if (targetFormat === 'clash') contentType = 'application/x-yaml; charset=utf-8';
         }
 
         return {

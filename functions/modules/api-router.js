@@ -27,7 +27,6 @@ import {
     handleCleanNodesRequest,
     handleHealthCheckRequest
 } from './handlers/node-handler.js';
-import { handleClientRequest } from './handlers/client-handler.js';
 import { handleErrorReportRequest } from './handlers/error-report-handler.js';
 import {
     handleGuestbookGet,
@@ -194,11 +193,6 @@ export async function handleApiRequest(request, env) {
         return await handleErrorReportRequest(request, env);
     }
 
-    // Public GET access for clients
-    if (path.startsWith('/clients') && request.method === 'GET') {
-        return await handleClientRequest(request, env);
-    }
-
     // Special handling for /data to return 200 OK for unauthenticated requests
     if (path === '/data') {
         if (!await authMiddleware(request, env)) {
@@ -245,11 +239,6 @@ export async function handleApiRequest(request, env) {
 
     if (!await authMiddleware(request, env)) {
         return createJsonResponse({ error: 'Unauthorized' }, 401);
-    }
-
-    // Auth-only route for client management (POST, DELETE, etc.)
-    if (path.startsWith('/clients')) {
-        return await handleClientRequest(request, env);
     }
 
     if (path === '/test_notification') {
