@@ -46,15 +46,21 @@ describe('handleMisubRequest regression coverage', () => {
     it.each(['Shadowrocket', 'v2rayN', 'v2rayNG'])('exports compatible raw subscription for %s', async userAgent => {
         const key = Buffer.alloc(32, 255).toString('base64');
         const ss = 'ss://2022-blake3-aes-256-gcm:' + key + ':' + key + '@node.example:443#ss';
-        const http = 'https://http.example:8443#http';
+        const http = 'http://manual.example:8080#http';
+        const source = 'https://airport.example/sub';
+        const upstreamNode = 'trojan://password@airport-node.example:443';
         const subscriptions = [
             { id: 'ss', name: 'ss', enabled: true, url: ss },
-            { id: 'http', name: 'http', enabled: true, url: http, isManualNode: true }
+            { id: 'http', name: 'http', enabled: true, url: http, isManualNode: true },
+            { id: 'source', name: 'airport', enabled: true, url: source },
+            { id: 'snell', name: 'snell', enabled: true, url: 'snell://password@retired.example:443#snell' }
         ];
         createAdapter.mockReturnValue(createStorageAdapter({
             settings: { mytoken: 'stable-token', enableTrafficNode: false }, subscriptions
         }));
-        const fetchNode = vi.fn();
+        const fetchNode = vi.fn(async () => new Response(
+            upstreamNode + '#upstream\nhttps://user:password@upstream-proxy.example:443#https-proxy'
+        ));
         vi.stubGlobal('fetch', fetchNode);
         const { handleMisubRequest } = await import('../../functions/modules/subscription/main-handler.js');
         const response = await handleMisubRequest({
@@ -66,8 +72,66 @@ describe('handleMisubRequest regression coverage', () => {
         expect(response.status).toBe(200);
         const nodes = Buffer.from(await response.text(), 'base64').toString();
         expect(nodes).toContain('ss://2022-blake3-aes-256-gcm:' + encodeURIComponent(key + ':' + key) + '@node.example:443');
-        expect(nodes).toContain(http.split('#')[0] + '#');
-        expect(fetchNode).not.toHaveBeenCalled();
+        expect(nodes).toContain(upstreamNode + '#');
+        expect(nodes).not.toMatch(/^https?:\/\//m);
+        expect(response.headers.get('X-Node-Count')).toBe('2');
+        expect(nodes).not.toContain('snell://');
+        expect(fetchNode).toHaveBeenCalledTimes(1);
+        expect(fetchNode.mock.calls[0][0].url).toBe(source);
+    });
+
+    it.each([
+        ['Shadowrocket', '', false],
+        ['v2rayN', '', false],
+        ['v2rayNG', '', false],
+        ['FlClash', '', true],
+        ['curl', '?target=nodes', false]
+    ])('filters retired protocols from an existing cache (%s %s)', async (userAgent, params, isClash) => {
+        const uuid = '00000000-0000-4000-8000-000000000001';
+        const wgKey = encodeURIComponent(Buffer.alloc(32, 42).toString('base64'));
+        const retained = [
+            `ss://2022-blake3-aes-256-gcm:${Buffer.alloc(32, 255).toString('base64')}@ss.example:443#ss2022`,
+            'hy2://password@hy2.example:443#hy2',
+            'anytls://password@anytls.example:443#anytls',
+            'ss://YWVzLTEyOC1nY206cGFzcw@classic-ss.example:443#ss',
+            `tuic://${uuid}:password@tuic.example:443?sni=tuic.example#tuic`,
+            `wireguard://${wgKey}@wg.example:51820?publickey=${wgKey}&address=172.16.0.2%2F32#wg`,
+            'socks5://user:password@socks.example:1080#socks'
+        ];
+        const retired = [
+            'http://user:password@http.example:8080#http',
+            'https://user:password@https.example:443#https',
+            'ssr://retired',
+            'hysteria://password@legacy.example:443#hy1',
+            'snell://password@legacy.example:443#snell',
+            'naive+https://user:password@legacy.example:443#naive'
+        ];
+        const adapter = createStorageAdapter({ settings: { mytoken: 'stable-token' } });
+        adapter.store.set('node_cache_token_stable-token', {
+            nodes: [...retained, ...retired].join('\n'),
+            timestamp: Date.now(),
+            nodeCount: retained.length + retired.length
+        });
+        createAdapter.mockReturnValue(adapter);
+        const { handleMisubRequest } = await import('../../functions/modules/subscription/main-handler.js');
+        const response = await handleMisubRequest({
+            request: new Request('https://misub.example/stable-token' + params, { headers: { 'User-Agent': userAgent } }),
+            env: {}, waitUntil: vi.fn()
+        });
+
+        expect(response.status).toBe(200);
+        const body = await response.text();
+        if (isClash) {
+            const yaml = (await import('js-yaml')).default;
+            const proxies = yaml.load(body).proxies;
+            expect(proxies.map(proxy => proxy.type)).toEqual(['ss', 'hysteria2', 'anytls', 'ss', 'tuic', 'wireguard', 'socks5']);
+        } else {
+            const exported = params ? body : Buffer.from(body, 'base64').toString();
+            expect(exported.split('\n').map(node => node.split('://')[0])).toEqual(['ss', 'hy2', 'anytls', 'ss', 'tuic', 'wireguard', 'socks5']);
+            expect(exported).toContain('2022-blake3-aes-256-gcm:');
+        }
+        if (!params) expect(response.headers.get('X-Node-Count')).toBe(String(retained.length));
+        expect(adapter.store.get('node_cache_token_stable-token').nodeCount).toBe(retained.length + retired.length);
     });
 
     it('keeps the three live protocol families in FlClash YAML', async () => {

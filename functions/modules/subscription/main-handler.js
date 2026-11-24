@@ -14,6 +14,7 @@ import { isBrowserAgent, determineTargetFormat, isMetaCore } from './user-agent-
 import { authMiddleware } from '../auth-middleware.js';
 import { getBuiltinTemplate } from './builtin-template-registry.js';
 import { serializeUriSubscription } from './ss2022-uri-export.js';
+import { filterSubscriptionExportProtocols } from './export-protocol-policy.js';
 
 const PROFILE_DOWNLOAD_COUNT_PREFIX = 'misub_profile_download_count_';
 
@@ -403,7 +404,7 @@ export async function handleMisubRequest(context) {
         return freshNodes;
     };
 
-    const { combinedNodeList, cacheHeaders } = await resolveNodeListWithCache({
+    const { combinedNodeList: unfilteredNodeList, cacheHeaders } = await resolveNodeListWithCache({
         storageAdapter,
         cacheKey,
         forceRefresh,
@@ -411,6 +412,11 @@ export async function handleMisubRequest(context) {
         context,
         targetMisubsCount: targetMisubs.length
     });
+
+    const combinedNodeList = filterSubscriptionExportProtocols(unfilteredNodeList);
+    if (combinedNodeList !== unfilteredNodeList) {
+        cacheHeaders['X-Node-Count'] = String(combinedNodeList.split('\n').filter(line => line.trim()).length);
+    }
 
     console.log(`[MiSub Nodes] Count/Length: ${combinedNodeList ? combinedNodeList.length : 0}`);
 
