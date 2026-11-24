@@ -13,36 +13,27 @@ describe('BasicSettings validation feedback', () => {
     showToast.mockReset();
   });
 
-  it('keeps reserved tokens in the field and shows inline error state', async () => {
-    const wrapper = mount(BasicSettings, {
-      props: {
-        settings: {
-          FileName: '',
-          mytoken: 'settings',
-          profileToken: 'profile-token',
-          customLoginPath: 'login',
-          enablePublicPage: true
-        },
-        disguiseConfig: {
-          enabled: false,
-          pageType: 'default',
-          redirectUrl: ''
-        }
-      },
-      global: {
-        stubs: {
-          Switch: {
-            template: '<div />'
-          }
-        }
-      }
-    });
+  it('keeps both reserved subscription tokens in the fields until they are corrected', async () => {
+    const settings = {
+      FileName: '',
+      mytoken: '/Settings/path',
+      profileToken: '/API',
+      customLoginPath: 'private-login'
+    };
+    const wrapper = mount(BasicSettings, { props: { settings } });
 
-    await wrapper.vm.$nextTick();
-
-    expect(wrapper.props().settings.mytoken).toBe('settings');
+    expect(settings.mytoken).toBe('/Settings/path');
+    expect(settings.profileToken).toBe('/API');
     expect(wrapper.text()).toContain('系统保留路径不可用作自定义订阅 Token');
-    expect(wrapper.props().settings.customLoginPath).toBe('login');
-    expect(wrapper.text()).toContain('"/login" 是系统保留路径，不可用作自定义管理后台路径');
+    expect(wrapper.text()).toContain('系统保留路径不可用作订阅组分享 Token');
+
+    const [_, mainToken, profileToken] = wrapper.findAll('input');
+    await mainToken.setValue('main-feed');
+    await profileToken.setValue('profile-feed');
+
+    expect(settings.mytoken).toBe('main-feed');
+    expect(settings.profileToken).toBe('profile-feed');
+    expect(wrapper.text()).not.toContain('系统保留路径');
+    expect(settings.customLoginPath).toBe('private-login');
   });
 });

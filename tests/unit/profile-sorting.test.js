@@ -11,8 +11,13 @@ import { api } from '../../src/lib/http.js';
 vi.mock('../../src/lib/http.js', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
 let wrapper;
-afterEach(() => {
+afterEach(async () => {
+  // The legacy dashboard has async child modals; let their module loads finish
+  // before Vitest closes the worker's module-fetch channel.
+  await vi.dynamicImportSettled();
   wrapper?.unmount();
+  wrapper = undefined;
+  await flushPromises();
   vi.restoreAllMocks();
 });
 

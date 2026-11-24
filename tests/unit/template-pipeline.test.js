@@ -115,20 +115,22 @@ MATCH,节点选择
         expect(selectGroups[0].proxies).toContain('DIRECT');
     });
 
-    it('should parse builtin ACL4SSR custom template registry entry', () => {
-        const builtinTemplate = getBuiltinTemplate('clash_acl4ssr_full');
+    it('should parse the shipped minimal builtin [custom] template', () => {
+        const builtinTemplate = getBuiltinTemplate('clash_misub_minimal');
         const model = parseIniTemplate(builtinTemplate.content, {
-            fileName: 'ACL4SSR',
+            fileName: 'MiSub Minimal',
             targetFormat: 'clash'
         });
 
-        expect(model.groups.length).toBeGreaterThan(10);
-        expect(model.rules.some(rule => rule.type === 'rule-set')).toBe(true);
-        expect(model.groups.some(group => group.name === '🚀 节点选择')).toBe(true);
+        expect(model.groups).toEqual([
+            expect.objectContaining({ name: '节点选择', type: 'select', filters: ['.*'] })
+        ]);
+        expect(model.rules).toContainEqual(expect.objectContaining({ type: 'rule-set', policy: '节点选择' }));
+        expect(model.rules.at(-1)).toMatchObject({ type: 'final', policy: '节点选择' });
     });
 
-    it('should convert ACL4SSR list rules into clash yaml providers', () => {
-        const builtinTemplate = getBuiltinTemplate('clash_acl4ssr_lite');
+    it('should convert the shipped preset rules into usable Clash YAML providers', () => {
+        const builtinTemplate = getBuiltinTemplate('clash_misub_minimal');
         const rendered = renderClashFromIniTemplate(builtinTemplate.content, {
             nodeList: [
                 'trojan://password@1.2.3.4:443#HK-01',
@@ -142,10 +144,16 @@ MATCH,节点选择
         const providers = parsed['rule-providers'] || {};
         const providerUrls = Object.values(providers).map(provider => provider.url);
 
-        expect(providerUrls.length).toBeGreaterThan(0);
-        expect(providerUrls.some(url => String(url).includes('/Clash/Providers/Ruleset/YouTube.yaml'))).toBe(true);
-        expect(providerUrls.some(url => String(url).includes('/Clash/Providers/ProxyGFWlist.yaml'))).toBe(true);
-        expect(providerUrls.every(url => !String(url).endsWith('.list'))).toBe(true);
+        expect(providerUrls.map(url => new URL(url).pathname.split('/').at(-1)).sort()).toEqual([
+            'ChinaDomain.yaml', 'ProxyMedia.yaml', 'Telegram.yaml'
+        ]);
+        const providerRules = parsed.rules.filter(rule => rule.startsWith('RULE-SET,'));
+        expect(providerRules.map(rule => rule.split(',')[1]).sort()).toEqual(Object.keys(providers).sort());
+        expect(parsed.proxies).toHaveLength(3);
+        expect(parsed['proxy-groups'].find(group => group.name === '节点选择')?.proxies).toEqual(
+            parsed.proxies.map(proxy => proxy.name)
+        );
+        expect(parsed.rules.at(-1)).toBe('MATCH,节点选择');
     });
 
     it('should map ACL4SSR root Clash list rules to existing provider ruleset urls', () => {

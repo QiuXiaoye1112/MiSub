@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { getBuiltinTemplate } from '../../functions/modules/subscription/builtin-template-registry.js';
+import { BUILTIN_TEMPLATE_REGISTRY, getBuiltinTemplate } from '../../functions/modules/subscription/builtin-template-registry.js';
 import { parseIniTemplate } from '../../functions/modules/subscription/template-parsers/ini-template-parser.js';
 import { applySmartModelOptimizations } from '../../functions/modules/subscription/template-processor.js';
 import { TRANSFORM_ASSETS } from '../../src/constants/transform-assets.js';
+
+const defaultId = 'clash_misub_minimal';
 
 const sampleProxies = [
     { name: '香港 01', type: 'ss', server: 'hk.example.com', port: 443, cipher: 'aes-128-gcm', password: 'x' },
@@ -11,79 +13,51 @@ const sampleProxies = [
     { name: '新加坡 01', type: 'ss', server: 'sg.example.com', port: 443, cipher: 'aes-128-gcm', password: 'x' }
 ];
 
-function getOptimizedTemplateModel(templateId) {
-    const template = getBuiltinTemplate(templateId);
-    expect(template, `${templateId} should exist`).not.toBeNull();
+function getDefaultModel(ruleLevel) {
+    const template = getBuiltinTemplate(defaultId);
+    expect(template).toMatchObject({ id: defaultId, target: 'clash', format: 'ini' });
 
-    const model = parseIniTemplate(template.content, {
-        proxies: sampleProxies,
-        ruleLevel: 'std'
-    });
+    const model = parseIniTemplate(template.content, { proxies: sampleProxies, ruleLevel });
     return applySmartModelOptimizations(model);
 }
 
-function findGroup(model, groupName) {
-    return model.groups.find(group => group.name === groupName);
-}
-
 describe('Builtin template rule audit', () => {
-    it('keeps exactly one builtin template marked as default and uses MiSub minimal as that default', () => {
-        const builtinDefaultAssets = TRANSFORM_ASSETS.configs.filter(asset =>
-            asset.sourceType === 'builtin-preset' && asset.is_default
+    it('keeps the frontend presets and backend registry in sync with a single minimal default', () => {
+        const assets = TRANSFORM_ASSETS.configs.filter(asset => asset.sourceType === 'builtin-preset');
+        expect(assets.map(asset => asset.url).sort()).toEqual(
+            Object.keys(BUILTIN_TEMPLATE_REGISTRY).map(id => `builtin:${id}`).sort()
         );
-
-        expect(builtinDefaultAssets).toHaveLength(1);
-        expect(builtinDefaultAssets[0].url).toBe('builtin:clash_misub_minimal');
+        expect(assets.filter(asset => asset.is_default).map(asset => asset.url)).toEqual([
+            `builtin:${defaultId}`
+        ]);
     });
 
-    it('uses a consistent manual switch group name in MiSub minimal', () => {
-        const model = getOptimizedTemplateModel('clash_misub_minimal');
-        const mainGroup = findGroup(model, '🚀 节点选择');
-
-        expect(mainGroup?.members).toContain('☑️ 手动切换');
-        expect(mainGroup?.members).not.toContain('☑ * 手动切换');
-        expect(findGroup(model, '☑️ 手动切换')).toBeTruthy();
+    it('includes all imported nodes in the minimal selector at the base rule level', () => {
+        const { groups } = getDefaultModel('base');
+        expect(groups).toHaveLength(1);
+        expect(groups[0]).toMatchObject({
+            name: '节点选择', type: 'select', members: sampleProxies.map(proxy => proxy.name)
+        });
     });
 
-    it('lets ACL4SSR lite auto selection include all smart region groups', () => {
-        const model = getOptimizedTemplateModel('clash_acl4ssr_lite');
-        const autoGroup = findGroup(model, '♻️ 自动选择');
+    it('creates populated, proxy-only regional auto groups at the standard rule level', () => {
+        const { groups } = getDefaultModel('std');
+        const autoGroups = groups.filter(group => group.type === 'url-test');
+        expect(autoGroups).toHaveLength(sampleProxies.length);
 
-        expect(autoGroup?.members).toContain('🇭🇰 香港节点');
-        expect(autoGroup?.members).toContain('🇯🇵 日本节点');
-        expect(autoGroup?.members).toContain('🇺🇸 美国节点');
-        expect(autoGroup?.members).toContain('🌍 狮城节点');
-        expect(autoGroup?.members).not.toContain('🇺🇲 美国节点');
+        const members = autoGroups.flatMap(group => group.members);
+        expect(members.sort()).toEqual(sampleProxies.map(proxy => proxy.name).sort());
+        expect(autoGroups.find(group => group.name === '🇺🇸 美国节点')?.members).toEqual(['美国 01']);
     });
 
-    it('does not put MiSub media AI main selector inside itself', () => {
-        const model = getOptimizedTemplateModel('clash_misub_media_ai');
-        const mainGroup = findGroup(model, '🚀 节点选择');
+    it.each(['base', 'std'])('uses only existing policy names and ends with a fallback at level %s', ruleLevel => {
+        const { groups, rules } = getDefaultModel(ruleLevel);
+        const knownPolicies = new Set(['DIRECT', 'REJECT', ...groups.map(group => group.name)]);
+        for (const rule of rules) {
+            expect(knownPolicies.has(rule.policy), `missing policy: ${rule.policy}`).toBe(true);
+        }
 
-        expect(mainGroup?.members).not.toContain('🚀 节点选择');
-    });
-
-    it('keeps AI service choices proxy-only and preserves United States region choice', () => {
-        const model = getOptimizedTemplateModel('clash_misub_media_ai');
-        const aiGroup = findGroup(model, '🤖 AI 服务');
-
-        expect(aiGroup?.members).toContain('🚀 节点选择');
-        expect(aiGroup?.members).toContain('♻️ 自动选择');
-        expect(aiGroup?.members).toContain('🇺🇸 美国节点');
-        expect(aiGroup?.members).toContain('🇯🇵 日本节点');
-        expect(aiGroup?.members).not.toContain('DIRECT');
-        expect(aiGroup?.members).not.toContain('🇺🇲 美国节点');
-    });
-
-    it('uses a consistent AI service group and United States region in ACL4SSR full', () => {
-        const model = getOptimizedTemplateModel('clash_acl4ssr_full');
-        const aiGroup = findGroup(model, '🤖 AI 服务');
-        const legacyOpenAiGroup = findGroup(model, '🤖 OpenAi');
-
-        expect(legacyOpenAiGroup).toBeUndefined();
-        expect(aiGroup?.members).toContain('🚀 节点选择');
-        expect(aiGroup?.members).toContain('🔯 故障转移');
-        expect(aiGroup?.members).toContain('🇺🇸 美国节点');
-        expect(aiGroup?.members).not.toContain('🇺🇲 美国节点');
+        expect(rules).toContainEqual(expect.objectContaining({ type: 'geoip', value: 'CN', policy: 'DIRECT' }));
+        expect(rules.at(-1)).toMatchObject({ type: 'final', policy: '节点选择' });
     });
 });

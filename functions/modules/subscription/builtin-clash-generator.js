@@ -136,7 +136,6 @@ export function generateBuiltinClashConfig(nodeList, options = {}) {
         enableUdp = true,
         enableTfo = false,
         skipCertVerify = false,
-        ruleLevel = 'std', // [New] 支持 base, std, full
         userAgent = ''
     } = options;
     const enableMihomoSyntax = Boolean(options.isMeta) || isMetaCore(userAgent, options.searchParams);
@@ -166,6 +165,7 @@ export function generateBuiltinClashConfig(nodeList, options = {}) {
 
     // 生成 YAML
     try {
+        // 内置导出固定使用基础分流；旧订阅保存的 ruleLevel 不恢复已移除的 Relay 策略。
         const levelKey = 'BASE';
         const rawRules = getBuiltinRules(levelKey, 'clash');
 

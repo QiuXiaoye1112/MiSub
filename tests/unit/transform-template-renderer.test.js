@@ -35,7 +35,7 @@ describe('Transform template renderer', () => {
         expect(context.protocolGroups).toContain('trojan://a');
         expect(context.protocolGroupCounts).toContain('Trojan 节点:2');
         expect(context.protocolGroupList).toContain('Trojan 节点(2)');
-        expect(context.primaryStrategyChain).toContain('🚀 节点选择');
+        expect(context.primaryStrategyChain.split(', ')).toEqual(['节点选择', '🇯🇵 日本节点', 'Trojan 节点', 'DIRECT']);
         expect(context.regionStrategyChain).toContain('🇯🇵 日本节点');
         expect(context.protocolStrategyChain).toContain('Trojan 节点');
         expect(context.allStrategyGroups).toContain('DIRECT');

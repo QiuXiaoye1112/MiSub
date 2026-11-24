@@ -2,43 +2,32 @@ import { describe, expect, it } from 'vitest';
 import yaml from 'js-yaml';
 import { generateBuiltinClashConfig } from '../../functions/modules/subscription/builtin-clash-generator.js';
 
-const RELAY_NODE_LIST = [
-    'trojan://pass@hk.example.com:443?sni=hk.example.com#香港入口-HK-01',
-    'trojan://pass@us.example.com:443?sni=us.example.com#美国落地-US-01',
-    'ss://YWVzLTI1Ni1nY206cGFzcw@sg.example.com:8388#狮城-SG-01'
+const NODE_LIST = [
+    'trojan://test@hk.example.invalid:443?sni=hk.example.invalid#香港入口-HK-01',
+    'trojan://test@us.example.invalid:443?sni=us.example.invalid#美国落地-US-01',
+    'ss://YWVzLTI1Ni1nY206cGFzcw@sg.example.invalid:8388#狮城-SG-01'
 ].join('\n');
 
-describe('内置 Relay 分流等级', () => {
-    it('普通 Clash Relay 应保持可导入的 select 降级，不输出 Mihomo 专属 dialer-proxy', () => {
-        const parsed = yaml.load(generateBuiltinClashConfig(RELAY_NODE_LIST, { ruleLevel: 'relay' }));
+describe('内置分流保留基础策略，不启用旧 Relay 等级', () => {
+    it.each([
+        ['Clash', false],
+        ['Mihomo/Meta', true]
+    ])('%s 忽略旧 Relay 等级，并绑定真实节点和规则', (_client, isMeta) => {
+        const defaults = generateBuiltinClashConfig(NODE_LIST, { isMeta });
+        const retained = generateBuiltinClashConfig(NODE_LIST, { isMeta, ruleLevel: 'relay' });
+        expect(retained).toBe(defaults);
 
-        expect(parsed['proxy-groups'].some(group => group.type === 'relay')).toBe(false);
-        expect(parsed.proxies.some(proxy => proxy['dialer-proxy'])).toBe(false);
-
-        const defaultRelayGroup = parsed['proxy-groups'].find(group => group.name === '🌍 总出口');
-        expect(defaultRelayGroup?.type).toBe('select');
-        expect(defaultRelayGroup?.proxies).toEqual(expect.arrayContaining(['🔗 链式代理', '♻️ 自动选择', '👋 手动切换', '🚀 常用节点']));
-        expect(defaultRelayGroup?.proxies.indexOf('♻️ 自动选择')).toBeLessThan(defaultRelayGroup?.proxies.indexOf('🚀 常用节点'));
-        expect(defaultRelayGroup?.proxies.indexOf('👋 手动切换')).toBeLessThan(defaultRelayGroup?.proxies.indexOf('🚀 常用节点'));
-
-        const relayGroup = parsed['proxy-groups'].find(group => group.name === '🔗 链式代理');
-        expect(relayGroup?.type).toBe('select');
-        expect(relayGroup?.proxies.some(name => name.startsWith('🔗 链式代理 - '))).toBe(false);
-        expect(relayGroup?.proxies).toEqual(expect.arrayContaining(['入口节点', '🇭🇰 香港入口-HK-01', '🇺🇸 美国落地-US-01']));
-        expect(parsed['proxy-groups'].some(group => group.name === '落地节点')).toBe(false);
-    });
-
-    it('Mihomo/Meta Relay 应隐藏落地节点分组，仅通过链式代理分组选择链式落地副本', () => {
-        const parsed = yaml.load(generateBuiltinClashConfig(RELAY_NODE_LIST, { ruleLevel: 'relay', isMeta: true }));
-
-        expect(parsed['proxy-groups'].some(group => group.type === 'relay')).toBe(false);
-        expect(parsed.proxies.some(proxy => proxy.name?.startsWith('🔗 链式代理 - ') && proxy['dialer-proxy'] === '入口节点')).toBe(true);
-
-        const relayGroup = parsed['proxy-groups'].find(group => group.name === '🔗 链式代理');
-        expect(relayGroup?.type).toBe('select');
-        expect(relayGroup?.proxies.every(name => name.startsWith('🔗 链式代理 - '))).toBe(true);
-        expect(relayGroup?.proxies.some(name => name.includes('美国落地-US-01'))).toBe(true);
-
-        expect(parsed['proxy-groups'].some(group => group.name === '落地节点')).toBe(false);
+        const parsed = yaml.load(retained);
+        expect(parsed.proxies).toHaveLength(3);
+        expect(parsed.proxies.every(proxy => !Object.hasOwn(proxy, 'dialer-proxy'))).toBe(true);
+        expect(parsed['proxy-groups']).toEqual([
+            {
+                name: '节点选择',
+                type: 'select',
+                proxies: parsed.proxies.map(proxy => proxy.name)
+            }
+        ]);
+        expect(parsed['rule-providers']).toBeUndefined();
+        expect(parsed.rules.at(-1)).toBe('MATCH,节点选择');
     });
 });

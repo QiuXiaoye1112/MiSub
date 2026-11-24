@@ -211,6 +211,23 @@ describe('api-handler storage helper usage', () => {
     expect(payload.error).toBe('Public page has been removed');
   });
 
+  it.each([
+    ['customLoginPath', '/LOGIN/admin', '/login'],
+    ['mytoken', '/Settings/feed', '/settings'],
+    ['profileToken', '/API', '/api'],
+  ])('rejects a reserved root for %s before accessing storage', async (field, value, root) => {
+    const { handleSettingsSave } = await import('../../functions/modules/api-handler.js');
+    const response = await handleSettingsSave({ json: async () => ({ [field]: value }) }, {});
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      message: expect.stringContaining(`"${root}" 是系统保留路径`),
+    });
+    expect(createAdapter).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it('ignores saved public-page settings when returning login configuration', async () => {
     const { handlePublicConfig } = await import('../../functions/modules/api-handler.js');
     get.mockResolvedValue({ enablePublicPage: true, customLoginPath: 'private-login', customPage: { enabled: true, hideHeader: true } });
