@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "test": "vitest --passWithNoTests",
     "test:run": "vitest run --passWithNoTests",
+    "test:core": "node scripts/check-client-exports.mjs",
     "test:coverage": "vitest run --coverage --passWithNoTests",
     "test:chrome": "node test-chrome-mcp.js"
   },

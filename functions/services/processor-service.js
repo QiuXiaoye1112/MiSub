@@ -9,7 +9,7 @@ import { renderClashFromIniTemplate } from '../modules/subscription/template-pip
 import { getBuiltinTemplate } from '../modules/subscription/builtin-template-registry.js';
 import { fetchTransformTemplate } from '../modules/subscription/transform-template-cache.js';
 import { base64EncodeUtf8 } from '../modules/utils.js';
-import { serializeUriSubscription } from '../modules/subscription/ss2022-uri-export.js';
+import { prepareUriSubscription } from '../modules/subscription/uri-export.js';
 
 function getTemplateExtension(templateUrl) {
     const raw = typeof templateUrl === 'string' ? templateUrl.trim() : '';
@@ -22,6 +22,16 @@ function getTemplateExtension(templateUrl) {
         const cleanPath = raw.split('#')[0].split('?')[0];
         return cleanPath.split('/').pop()?.split('.').pop()?.toLowerCase() || '';
     }
+}
+
+function renderUriSubscription(nodeList, target, userInfoHeader) {
+    const prepared = prepareUriSubscription(nodeList, { target });
+    return {
+        content: prepared.rejected ? prepared.error : base64EncodeUtf8(prepared.content),
+        contentType: 'text/plain; charset=utf-8',
+        status: prepared.rejected ? 406 : 200,
+        headers: { ...(userInfoHeader ? { 'Subscription-Userinfo': userInfoHeader } : {}), ...prepared.headers }
+    };
 }
 
 export function isIniTemplateSource(templateSource, builtinTemplateEntry = null) {
@@ -80,11 +90,7 @@ export class ProcessorService {
 
         // Check for Base64 (simplest case)
         if (targetFormat === 'base64') {
-            return {
-                content: base64EncodeUtf8(serializeUriSubscription(combinedNodeList)),
-                contentType: 'text/plain; charset=utf-8',
-                headers: userInfoHeader ? { 'Subscription-Userinfo': userInfoHeader } : {}
-            };
+            return renderUriSubscription(combinedNodeList, builtinOptions.uriTarget, userInfoHeader);
         }
 
         // Handle built-in generation with optional templates
@@ -95,11 +101,7 @@ export class ProcessorService {
 
         if (!builtinProxyContent) {
             // Fallback to raw Base64 if generator fails
-            return {
-                content: base64EncodeUtf8(serializeUriSubscription(combinedNodeList)),
-                contentType: 'text/plain; charset=utf-8',
-                headers: userInfoHeader ? { 'Subscription-Userinfo': userInfoHeader } : {}
-            };
+            return renderUriSubscription(combinedNodeList, builtinOptions.uriTarget, userInfoHeader);
         }
 
         let finalContent = builtinProxyContent;
@@ -123,6 +125,8 @@ export class ProcessorService {
                     managedConfigUrl,
                     skipCertVerify: builtinOptions.skipCertVerify,
                     enableUdp: builtinOptions.enableUdp,
+                    enableTfo: builtinOptions.enableTfo,
+                    addFlagEmoji: builtinOptions.addFlagEmoji,
                     isMeta: builtinOptions.isMeta
                 };
 

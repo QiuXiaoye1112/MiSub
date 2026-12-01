@@ -1,5 +1,4 @@
 import yaml from 'js-yaml';
-import { clashFix } from '../../../utils/format-utils.js';
 import { normalizeUnifiedTemplateModel } from '../template-model.js';
 
 function mapGroupType(type) {
@@ -146,13 +145,12 @@ export function renderClashFromTemplateModel(model) {
         }
     };
 
-    let yamlStr = yaml.dump(config, {
+    const yamlStr = yaml.dump(config, {
         indent: 2,
         lineWidth: -1,
         noRefs: true,
         quotingType: '"',
         forceQuotes: false
     });
-    yamlStr = clashFix(yamlStr);
     return yamlStr;
 }

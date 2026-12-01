@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getProcessedUserAgent } from '../../functions/utils/format-utils.js';
 import {
     buildSubscriptionNodeCacheKey,
     generateCombinedNodeList,
@@ -59,6 +60,7 @@ describe('subscription protective node cache', () => {
     it('enableNodeCache 开启且拉取失败时，使用该机场上次成功缓存', async () => {
         const storage = createMemoryStorage({
             [buildSubscriptionNodeCacheKey({ id: 'sub-a', url: 'https://example.com/sub' })]: {
+                version: 2, sourceUrl: 'https://example.com/sub', requestUserAgent: getProcessedUserAgent('ClashMeta', 'https://example.com/sub'),
                 nodes: ['trojan://cached@example.com:443#Cached'],
                 nodeCount: 1,
                 updatedAt: '2026-01-01T00:00:00.000Z'
@@ -83,6 +85,7 @@ describe('subscription protective node cache', () => {
         const cacheKey = buildSubscriptionNodeCacheKey({ id: 'sub-a', url: 'https://example.com/sub' });
         const storage = createMemoryStorage({
             [cacheKey]: {
+                version: 2, sourceUrl: 'https://example.com/sub', requestUserAgent: getProcessedUserAgent('ClashMeta', 'https://example.com/sub'),
                 nodes: ['trojan://cached@example.com:443#Cached'],
                 nodeCount: 1,
                 updatedAt: '2026-01-01T00:00:00.000Z'

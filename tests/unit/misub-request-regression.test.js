@@ -106,20 +106,25 @@ describe('handleMisubRequest regression coverage', () => {
             'snell://password@legacy.example:443#snell',
             'naive+https://user:password@legacy.example:443#naive'
         ];
-        const adapter = createStorageAdapter({ settings: { mytoken: 'stable-token' } });
-        adapter.store.set('node_cache_token_stable-token', {
-            nodes: [...retained, ...retired].join('\n'),
-            timestamp: Date.now(),
-            nodeCount: retained.length + retired.length
+        const adapter = createStorageAdapter({
+            settings: { mytoken: 'stable-token', enableFlagEmoji: false },
+            subscriptions: [...retained, ...retired].map((url, index) => ({
+                id: String(index), enabled: true, isManualNode: true, url
+            }))
         });
         createAdapter.mockReturnValue(adapter);
         const { handleMisubRequest } = await import('../../functions/modules/subscription/main-handler.js');
+        await handleMisubRequest({
+            request: new Request('https://misub.example/stable-token' + (params || '?') + '&refresh=1', { headers: { 'User-Agent': userAgent } }),
+            env: {}, waitUntil: vi.fn()
+        });
         const response = await handleMisubRequest({
             request: new Request('https://misub.example/stable-token' + params, { headers: { 'User-Agent': userAgent } }),
             env: {}, waitUntil: vi.fn()
         });
 
         expect(response.status).toBe(200);
+        expect(response.headers.get('X-Cache-Status')).toBe('HIT');
         const body = await response.text();
         if (isClash) {
             const yaml = (await import('js-yaml')).default;
@@ -127,10 +132,13 @@ describe('handleMisubRequest regression coverage', () => {
             expect(proxies.map(proxy => proxy.type)).toEqual(['ss', 'hysteria2', 'anytls', 'ss', 'tuic', 'wireguard', 'socks5']);
         } else {
             const exported = params ? body : Buffer.from(body, 'base64').toString();
-            expect(exported.split('\n').map(node => node.split('://')[0])).toEqual(['ss', 'hy2', 'anytls', 'ss', 'tuic', 'wireguard', 'socks5']);
+            const expectedProtocols = userAgent === 'v2rayNG'
+                ? ['ss', 'hy2', 'ss', 'wireguard', 'socks5']
+                : ['ss', 'hy2', 'anytls', 'ss', 'tuic', 'wireguard', 'socks5'];
+            expect(exported.split('\n').filter(Boolean).map(node => node.split('://')[0])).toEqual(expectedProtocols);
             expect(exported).toContain('2022-blake3-aes-256-gcm:');
         }
-        if (!params) expect(response.headers.get('X-Node-Count')).toBe(String(retained.length));
+        if (!params) expect(response.headers.get('X-Node-Count')).toBe(String(userAgent === 'v2rayNG' ? retained.length - 2 : retained.length));
         expect(adapter.store.get('node_cache_token_stable-token').nodeCount).toBe(retained.length + retired.length);
     });
 

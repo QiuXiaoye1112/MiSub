@@ -11,6 +11,7 @@ const DEBOUNCE_TIME = 10000; // 10秒防抖
 export async function resolveNodeListWithCache({
     storageAdapter,
     cacheKey,
+    cacheSignature,
     forceRefresh,
     refreshNodes,
     context,
@@ -18,7 +19,7 @@ export async function resolveNodeListWithCache({
 }) {
     const { data: cachedData, status: cacheStatus } = forceRefresh
         ? { data: null, status: 'miss' }
-        : await getCache(storageAdapter, cacheKey);
+        : await getCache(storageAdapter, cacheKey, { signature: cacheSignature });
 
     let combinedNodeList;
     let cacheHeaders = {};
@@ -44,9 +45,13 @@ export async function resolveNodeListWithCache({
         cacheHeaders = createCacheHeaders(`REFRESHING`, cachedData.nodeCount);
 
         // 内存防抖：如果最近 10 秒内已触发过刷新，则跳过
-        const lastRun = refreshDebounce.get(cacheKey);
+        const debounceKey = `${cacheKey}:${cacheSignature || ''}`;
+        const lastRun = refreshDebounce.get(debounceKey);
         if (!lastRun || Date.now() - lastRun > DEBOUNCE_TIME) {
-            refreshDebounce.set(cacheKey, Date.now());
+            for (const [key, timestamp] of refreshDebounce) {
+                if (Date.now() - timestamp > DEBOUNCE_TIME) refreshDebounce.delete(key);
+            }
+            refreshDebounce.set(debounceKey, Date.now());
             // 触发后台刷新，确保缓存始终是最新的
             triggerBackgroundRefresh(context, () => refreshNodes(true));
         } else {

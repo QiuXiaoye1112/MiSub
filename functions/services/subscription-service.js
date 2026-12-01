@@ -69,11 +69,12 @@ export function buildSubscriptionNodeCacheKey(sub = {}) {
     return `node_cache_subscription_url_${Math.abs(hash).toString(36)}`;
 }
 
-async function readSubscriptionNodeCache(storage, sub) {
+async function readSubscriptionNodeCache(storage, sub, requestUserAgent) {
     if (!storage?.get) return null;
     try {
         const cached = await storage.get(buildSubscriptionNodeCacheKey(sub));
-        if (!cached || !Array.isArray(cached.nodes)) return null;
+        if (!cached || !Array.isArray(cached.nodes) || cached.version !== 2 ||
+            cached.sourceUrl !== sub.url || cached.requestUserAgent !== requestUserAgent) return null;
         const nodes = cached.nodes.filter(isRealProxyNode);
         return nodes.length > 0 ? { ...cached, nodes } : null;
     } catch (error) {
@@ -82,13 +83,15 @@ async function readSubscriptionNodeCache(storage, sub) {
     }
 }
 
-async function writeSubscriptionNodeCache(storage, sub, nodes) {
+async function writeSubscriptionNodeCache(storage, sub, nodes, requestUserAgent) {
     if (!storage?.put) return false;
     const realNodes = Array.isArray(nodes) ? nodes.filter(isRealProxyNode) : [];
     if (realNodes.length === 0) return false;
 
     try {
         await storage.put(buildSubscriptionNodeCacheKey(sub), {
+            version: 2,
+            requestUserAgent,
             nodes: realNodes,
             nodeCount: realNodes.length,
             updatedAt: new Date().toISOString(),
@@ -343,15 +346,22 @@ const prependGroupName = profilePrefixSettings?.prependGroupName ?? false;
     const fetchSingleSubscription = async (sub) => {
         const cacheEnabled = sub?.enableNodeCache === true;
         const storage = context?.storage;
+        const customUserAgent = typeof sub.customUserAgent === 'string' ? sub.customUserAgent.trim() : '';
+        const processedUserAgent = customUserAgent || getProcessedUserAgent(userAgent, sub.url);
+        const finishNodes = async nodes => {
+            const transformed = await applySubscriptionTransforms(nodes, sub);
+            const shouldPrependSubscriptions = profilePrefixSettings?.enableSubscriptions ?? true;
+            return (shouldPrependSubscriptions && !skipPrefixDueToRenaming && sub.name)
+                ? transformed.map(node => prependNodeName(node, sub.name)).join('\n')
+                : transformed.join('\n');
+        };
         const readCachedNodes = async () => {
             if (!cacheEnabled) return [];
-            const cached = await readSubscriptionNodeCache(storage, sub);
+            const cached = await readSubscriptionNodeCache(storage, sub, processedUserAgent);
             return cached?.nodes || [];
         };
 
         try {
-            const customUserAgent = typeof sub.customUserAgent === 'string' ? sub.customUserAgent.trim() : '';
-            const processedUserAgent = customUserAgent || getProcessedUserAgent(userAgent, sub.url);
             const requestHeaders = { 'User-Agent': processedUserAgent };
 
             // [Fetch Proxy] 获取单点订阅专属拉取代理前缀
@@ -373,7 +383,7 @@ const prependGroupName = profilePrefixSettings?.prependGroupName ?? false;
             });
 
             if (!response.ok) {
-                return (await readCachedNodes()).join('\n');
+                return finishNodes(await readCachedNodes());
             }
             const buffer = await response.arrayBuffer();
             let text = new TextDecoder('utf-8').decode(buffer);
@@ -392,29 +402,21 @@ const prependGroupName = profilePrefixSettings?.prependGroupName ?? false;
                 }
             }
 
-            let validNodes = fallbackParsedObjects.map(node => node.url);
-
-            // --- 统一转换治理 (算子 + 过滤 + 组级诊断) ---
-            validNodes = await applySubscriptionTransforms(validNodes, sub);
-
+            const validNodes = fallbackParsedObjects.map(node => node.url);
+            // Cache source nodes before profile-specific operators or filters.
+            // A failed upstream request must still obey the current rules.
             const realNodes = validNodes.filter(isRealProxyNode);
             if (cacheEnabled && realNodes.length === 0) {
-                return (await readCachedNodes()).join('\n');
+                return finishNodes(await readCachedNodes());
             }
 
             if (cacheEnabled) {
-                await writeSubscriptionNodeCache(storage, sub, realNodes);
+                await writeSubscriptionNodeCache(storage, sub, realNodes, processedUserAgent);
             }
 
-            // 判断是否启用订阅前缀（智能重命名启用时跳过）
-            const shouldPrependSubscriptions = profilePrefixSettings?.enableSubscriptions ?? true;
-            const shouldAddSubPrefix = shouldPrependSubscriptions && !skipPrefixDueToRenaming;
-
-            return (shouldAddSubPrefix && sub.name)
-                ? validNodes.map(node => prependNodeName(node, sub.name)).join('\n')
-                : validNodes.join('\n');
+            return finishNodes(validNodes);
         } catch (e) {
-            return (await readCachedNodes()).join('\n');
+            return finishNodes(await readCachedNodes());
         }
     };
 
@@ -655,6 +657,10 @@ function applyManualNodeName(nodeUrl, customName) {
  * @returns {Array} - 过滤后的节点列表
  */
 function applyFilterRules(validNodes, sub) {
+    const includeText = typeof sub.include === 'string' ? sub.include.trim() : '';
+    if (includeText) {
+        validNodes = filterNodes(validNodes, buildRuleSet(includeText.split('\n'), true), 'include');
+    }
     const ruleText = sub.exclude;
     if (!ruleText || ruleText.trim() === '') return validNodes;
     const priorityFilter = compilePriorityFilter(ruleText);

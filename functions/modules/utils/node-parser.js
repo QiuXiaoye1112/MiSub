@@ -12,6 +12,7 @@ import { fixNodeUrlEncoding } from '../../utils/node-utils.js';
 import { convertClashProxyToUrl } from '../../utils/clash-to-url.js';
 import { validateSS2022Node, fixSS2022Node } from './ss2022-validator.js';
 import { extractNodeMetadata } from './metadata-extractor.js';
+import { shadowsocksUriToProxy } from '../../../src/shared/shadowsocks-uri.js';
 
 /**
  * 支持的节点协议正则表达式
@@ -261,60 +262,13 @@ export function parseNodeList(content, options = {}) {
         // 2. [新增] 验证和修复 SS 2022 节点 & 过滤传统 SS 算法
         let ss2022Warning = null;
         if (fixedUrl.startsWith('ss://')) {
-            // 2.1 提取加密算法
-            let method = '';
+            // Use the same SIP002 parser as the exporter, including Base64URL
+            // and UTF-8. An atob-only path misses ciphers in -/_ credentials.
+            let method;
             try {
-                let body = fixedUrl.substring(5); // remove ss://
-                const hashIndex = body.indexOf('#');
-                if (hashIndex !== -1) body = body.substring(0, hashIndex);
-
-                // 处理 user@server:port 格式 (明文)
-                const atIndex = body.lastIndexOf('@');
-                if (atIndex !== -1 && !body.includes('://')) { // 排除 SIP002 base64 整体编码可能包含 @
-                    // 明文格式通常不常见用于订阅，多见于手动配置
-                    // userInfo = method:password
-                    const userInfo = body.substring(0, atIndex);
-                    // 还要考虑是否是 Base64 编码的 userInfo
-                    // 尝试简单判断: 包含 : 可能是明文，否则可能是 Base64
-                    if (userInfo.includes(':')) {
-                        method = userInfo.split(':')[0];
-                    } else {
-                        // Base64 解码 userInfo
-                        try {
-                            const decodedUser = atob(userInfo);
-                            if (decodedUser.includes(':')) method = decodedUser.split(':')[0];
-                        } catch (e) {
-                            console.debug('[NodeParser] Failed to decode SS user info:', e);
-                        }
-                    }
-                } else {
-                    // 处理 Base64 格式 (SIP002) ss://base64(method:password@server:port)
-                    // 或者 ss://base64(method:password)@server:port (旧式)
-                    try {
-                        let decoded = atob(body);
-                        // 格式: method:password@server:port
-                        if (decoded.includes('@')) {
-                            const userInfo = decoded.split('@')[0];
-                            if (userInfo.includes(':')) method = userInfo.split(':')[0];
-                        }
-                    } catch (e) {
-                        // 如果整体解码失败，可能是旧式 ss://userInfoBase64@server:port
-                        const atIndex = body.lastIndexOf('@');
-                        if (atIndex !== -1) {
-                            const userInfoBase64 = body.substring(0, atIndex);
-                            try {
-                                const decodedUser = atob(userInfoBase64);
-                                if (decodedUser.includes(':')) method = decodedUser.split(':')[0];
-                            } catch (e2) {
-                                console.debug('[NodeParser] Failed to decode SS user info fallback:', e2);
-                            }
-                        } else {
-                            console.debug('[NodeParser] Failed to decode SS payload:', e);
-                        }
-                    }
-                }
-            } catch (e) {
-                console.debug('[NodeParser] Failed to extract SS cipher:', e);
+                method = shadowsocksUriToProxy(fixedUrl).cipher;
+            } catch {
+                return null;
             }
 
             // 2.2 验证加密算法

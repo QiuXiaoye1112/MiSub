@@ -26,6 +26,19 @@ export function generateCacheKey(type, identifier) {
     return `${CACHE_CONFIG.KEY_PREFIX}${type}_${identifier}`;
 }
 
+// Keep one cache slot per subscription (so existing invalidation still works),
+// but only reuse a result generated with the same sources and transformations.
+export async function createNodeCacheSignature(input) {
+    const stable = value => Array.isArray(value)
+        ? value.map(stable)
+        : value && typeof value === 'object'
+            ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])]))
+            : value;
+    const bytes = new TextEncoder().encode(JSON.stringify(stable({ version: 2, input })));
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 /**
  * 缓存数据结构
  * @typedef {Object} CacheEntry
@@ -41,10 +54,10 @@ export function generateCacheKey(type, identifier) {
  * @param {string} cacheKey - 缓存键
  * @returns {Promise<{data: CacheEntry|null, status: 'fresh'|'stale'|'expired'|'miss'}>}
  */
-export async function getCache(storageAdapter, cacheKey) {
+export async function getCache(storageAdapter, cacheKey, { signature } = {}) {
     try {
         const cached = await storageAdapter.get(cacheKey);
-        if (!cached) {
+        if (!cached || (signature !== undefined && cached.signature !== signature)) {
             return { data: null, status: 'miss' };
         }
 
@@ -74,10 +87,10 @@ export async function getCache(storageAdapter, cacheKey) {
  * @param {string[]} sources - 来源订阅名称列表
  * @returns {Promise<boolean>}
  */
-export async function setCache(storageAdapter, cacheKey, nodes, sources = []) {
+export async function setCache(storageAdapter, cacheKey, nodes, sources = [], { signature, allowEmpty = false } = {}) {
     try {
         const nodeCount = nodes.split('\n').filter(line => line.trim()).length;
-        if (nodeCount === 0) {
+        if (nodeCount === 0 && !allowEmpty) {
             const existing = await storageAdapter.get(cacheKey);
             const existingNodeCount = existing?.nodeCount || String(existing?.nodes || '').split('\n').filter(line => line.trim()).length;
             if (existingNodeCount > 0) {
@@ -90,7 +103,8 @@ export async function setCache(storageAdapter, cacheKey, nodes, sources = []) {
             nodes,
             timestamp: Date.now(),
             nodeCount,
-            sources
+            sources,
+            ...(signature !== undefined ? { signature } : {})
         };
 
         // 计算 TTL（秒），使用 MAX_AGE 作为过期时间
@@ -122,14 +136,15 @@ export async function setCache(storageAdapter, cacheKey, nodes, sources = []) {
 export function triggerBackgroundRefresh(context, refreshFn) {
     if (context && typeof context.waitUntil === 'function') {
         // 使用 waitUntil 在响应后继续执行
+        let timeout;
         const refreshPromise = Promise.race([
             refreshFn(),
             new Promise((_, reject) =>
-                setTimeout(() => reject(new Error('Background refresh timeout')), CACHE_CONFIG.BACKGROUND_REFRESH_TIMEOUT)
+                { timeout = setTimeout(() => reject(new Error('Background refresh timeout')), CACHE_CONFIG.BACKGROUND_REFRESH_TIMEOUT); }
             )
         ]).catch(error => {
             console.warn('[Cache] Background refresh failed:', error.message);
-        });
+        }).finally(() => clearTimeout(timeout));
 
         context.waitUntil(refreshPromise);
 

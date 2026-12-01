@@ -51,6 +51,22 @@ export function determineTargetFormat(userAgent, searchParams = new URLSearchPar
     return 'base64'; // v2ray, Shadowrocket, and generic/manual access
 }
 
+// A URI subscription still needs the destination client: HY2 port hopping is
+// represented differently by v2rayN/NG and the native Hysteria URI scheme.
+export function determineUriClient(userAgent = '', searchParams = new URLSearchParams()) {
+    const clients = new Set(['v2rayn', 'v2rayng', 'v2ray', 'shadowrocket']);
+    const requested = searchParams.get('target')?.trim().toLowerCase();
+    if (clients.has(requested)) return requested;
+    for (const key of searchParams.keys()) {
+        if (clients.has(key.toLowerCase())) return key.toLowerCase();
+    }
+    if (/v2rayng/i.test(userAgent)) return 'v2rayng';
+    if (/v2rayn/i.test(userAgent)) return 'v2rayn';
+    if (/shadowrocket/i.test(userAgent)) return 'shadowrocket';
+    if (/v2ray/i.test(userAgent)) return 'v2ray';
+    return 'generic';
+}
+
 /**
  * 判断是否为 Mihomo (Clash Meta) 核心或兼容核心
  * 用于启用 Meta 专用语法（如 dialer-proxy）

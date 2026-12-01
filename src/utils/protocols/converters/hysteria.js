@@ -1,9 +1,12 @@
+import { hysteria2ProxyToUri } from '../../../shared/hysteria2-uri.js';
+
 /**
  * Hysteria/Hysteria2配置转换为URL
  * 支持完整参数：TLS、端口跳跃、混淆、带宽限制
  */
 export function convertHysteriaToUrl(proxy) {
     try {
+        if (['hysteria2', 'hy2', 'hy'].includes(String(proxy.type).toLowerCase())) return hysteria2ProxyToUri(proxy);
         if (!proxy.server || !proxy.port) {
             return null;
         }

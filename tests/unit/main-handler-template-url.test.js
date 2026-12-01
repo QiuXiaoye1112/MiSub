@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import yaml from 'js-yaml';
 import { buildManagedConfigUrl, extractProxySectionFromBuiltin, resolveTemplateSource, resolveTemplateUrl } from '../../functions/modules/subscription/main-handler.js';
 describe('Main handler template url', () => {
     it('should preserve subscription url while removing cache flags', () => {
@@ -16,7 +17,7 @@ describe('Main handler template url', () => {
             '  - { name: Proxy, type: select, proxies: [test] }'
         ].join('\n');
 
-        expect(extractProxySectionFromBuiltin(content, 'clash')).toBe('- { name: test, type: ss, server: example.invalid }');
+        expect(yaml.load(extractProxySectionFromBuiltin(content, 'clash'))).toEqual([{ name: 'test', type: 'ss', server: 'example.invalid' }]);
         expect(extractProxySectionFromBuiltin(content, 'quanx')).toBe('');
     });
 
