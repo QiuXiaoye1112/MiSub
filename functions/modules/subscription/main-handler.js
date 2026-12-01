@@ -5,16 +5,17 @@ import { generateCombinedNodeList } from '../../services/subscription-service.js
 import { sendEnhancedTgNotification, tgEscape } from '../notifications.js';
 import { KV_KEY_SUBS, KV_KEY_PROFILES, KV_KEY_SETTINGS, DEFAULT_SETTINGS as defaultSettings } from '../config.js';
 import { createDisguiseResponse } from '../disguise-page.js';
-import { generateCacheKey, setCache } from '../../services/node-cache-service.js';
+import { generateCacheKey, setCache, createNodeCacheSignature, createCacheHeaders } from '../../services/node-cache-service.js';
 import { resolveRequestContext } from './request-context.js';
 import { resolveNodeListWithCache } from './cache-manager.js';
 import { ProcessorService } from '../../services/processor-service.js';
 import { logAccessSuccess, shouldSkipLogging as shouldSkipAccessLog } from './access-logger.js';
-import { isBrowserAgent, determineTargetFormat, isMetaCore } from './user-agent-utils.js'; // [Added] Import centralized util
+import { isBrowserAgent, determineTargetFormat, determineUriClient, isMetaCore } from './user-agent-utils.js';
 import { authMiddleware } from '../auth-middleware.js';
 import { getBuiltinTemplate } from './builtin-template-registry.js';
-import { serializeUriSubscription } from './ss2022-uri-export.js';
+import { prepareUriSubscription } from './uri-export.js';
 import { filterSubscriptionExportProtocols } from './export-protocol-policy.js';
+import yaml from 'js-yaml';
 
 const PROFILE_DOWNLOAD_COUNT_PREFIX = 'misub_profile_download_count_';
 
@@ -26,8 +27,10 @@ export function extractProxySectionFromBuiltin(content, targetFormat) {
     if (typeof content !== 'string' || content.trim() === '') return '';
 
     if (targetFormat === 'clash') {
-        const match = content.match(/proxies:\s*\n([\s\S]*?)\n\nproxy-groups:/i);
-        return match ? match[1].trim() : '';
+        try {
+            const proxies = yaml.load(content)?.proxies;
+            return Array.isArray(proxies) ? yaml.dump(proxies, { lineWidth: -1, noRefs: true }).trim() : '';
+        } catch { return ''; }
     }
 
     return '';
@@ -73,6 +76,20 @@ export function resolveBuiltinRequestOptions({ searchParams, userAgent = '' } = 
         userAgent,
         searchParams: searchParams || new URLSearchParams('')
     };
+}
+
+export function buildSubscriptionUserInfo(targetMisubs) {
+    const number = value => Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : 0;
+    const totals = targetMisubs.reduce((acc, sub) => {
+        if (sub.enabled && sub.userInfo) {
+            for (const key of ['upload', 'download', 'total']) acc[key] += number(sub.userInfo[key]);
+            acc.expire = Math.max(acc.expire, number(sub.userInfo.expire));
+        }
+        return acc;
+    }, { upload: 0, download: 0, total: 0, expire: 0 });
+    return totals.total > 0
+        ? `upload=${totals.upload}; download=${totals.download}; total=${totals.total}; expire=${totals.expire}`
+        : null;
 }
 
 /**
@@ -156,7 +173,7 @@ export async function handleMisubRequest(context) {
             if (profile.expiresAt) {
                 const expiryDate = new Date(profile.expiresAt);
                 const now = new Date();
-                if (now > expiryDate) {
+                if (now >= expiryDate) {
                     isProfileExpired = true;
                 }
             }
@@ -233,6 +250,7 @@ export async function handleMisubRequest(context) {
     }
 
     const targetFormat = determineTargetFormat(userAgentHeader, url.searchParams);
+    const uriTarget = determineUriClient(userAgentHeader, url.searchParams);
     if (targetFormat === 'unsupported') {
         return new Response('不再支持此订阅格式。可用格式：Clash / Mihomo、v2ray、小火箭。', {
             status: 406,
@@ -275,6 +293,10 @@ export async function handleMisubRequest(context) {
         profileIdentifier ? 'profile' : 'token',
         profileIdentifier || token
     );
+    const cacheSignature = isProfileExpired ? undefined : await createNodeCacheSignature({
+        config, profile: currentProfile, sources: targetMisubs, userAgent: userAgentHeader,
+        include: urlInclude, exclude: urlExclude, rename: urlRename, emoji: urlEmoji, ruleLevel
+    });
 
     // 检查是否强制刷新（通过 URL 参数）
     const forceRefresh = url.searchParams.has('refresh') || url.searchParams.has('nocache') || url.searchParams.has('debug');
@@ -347,8 +369,8 @@ export async function handleMisubRequest(context) {
             nodeTransform: { ...effectiveNodeTransform },
             name: subName,
             operators: Array.isArray(activeProfile?.operators) ? [...activeProfile.operators] : [],
-            exclude: urlExclude || activeProfile?.exclude,
-            include: urlInclude || activeProfile?.include,
+            exclude: urlExclude ?? activeProfile?.exclude,
+            include: urlInclude ?? activeProfile?.include,
             // [Issue #345] 透传 emoji 开关到内置生成器
             addFlagEmoji: effectiveNodeTransform.addFlagEmoji
         };
@@ -400,13 +422,19 @@ export async function handleMisubRequest(context) {
         const sourceNames = targetMisubs
             .filter(isRemoteSubscriptionEntry)
             .map(s => s.name || s.url);
-        await setCache(storageAdapter, cacheKey, freshNodes, sourceNames);
+        await setCache(storageAdapter, cacheKey, freshNodes, sourceNames, { signature: cacheSignature, allowEmpty: true });
         return freshNodes;
     };
 
-    const { combinedNodeList: unfilteredNodeList, cacheHeaders } = await resolveNodeListWithCache({
+    // Expiry is checked before any cache lookup for every format. Never return
+    // or refresh real cached nodes for a profile which has already expired.
+    const { combinedNodeList: unfilteredNodeList, cacheHeaders } = isProfileExpired ? {
+        combinedNodeList: DEFAULT_EXPIRED_NODE + '\n',
+        cacheHeaders: createCacheHeaders('BYPASS', 1)
+    } : await resolveNodeListWithCache({
         storageAdapter,
         cacheKey,
+        cacheSignature,
         forceRefresh,
         refreshNodes,
         context,
@@ -421,6 +449,11 @@ export async function handleMisubRequest(context) {
     console.log(`[MiSub Nodes] Count/Length: ${combinedNodeList ? combinedNodeList.length : 0}`);
 
     const domain = url.hostname;
+    const userInfoHeader = buildSubscriptionUserInfo(targetMisubs);
+    const subscriptionHeaders = userInfoHeader ? {
+        'Subscription-Userinfo': userInfoHeader,
+        'Profile-Update-Interval': String(config.UpdateInterval || 24)
+    } : {};
 
     // The diagnostic plain node list is not a separate client format.
     if (targetFormat === 'nodes') {
@@ -429,6 +462,8 @@ export async function handleMisubRequest(context) {
             headers: { 
                 "Content-Type": "text/plain; charset=utf-8", 
                 'Cache-Control': 'no-store, no-cache',
+                ...cacheHeaders,
+                ...subscriptionHeaders,
                 'X-MiSub-Mode': 'node-export-plain'
             } 
         });
@@ -441,7 +476,7 @@ export async function handleMisubRequest(context) {
         } else {
             contentToEncode = combinedNodeList;
         }
-        const headers = { "Content-Type": "text/plain; charset=utf-8", 'Cache-Control': 'no-store, no-cache' };
+        const headers = { "Content-Type": "text/plain; charset=utf-8", 'Cache-Control': 'no-store, no-cache', ...subscriptionHeaders };
         Object.entries(cacheHeaders).forEach(([key, value]) => {
             headers[key] = value;
         });
@@ -478,14 +513,18 @@ export async function handleMisubRequest(context) {
             }
         }
 
-        return new Response(base64EncodeUtf8(serializeUriSubscription(contentToEncode)), { headers });
+        const prepared = prepareUriSubscription(contentToEncode, { target: uriTarget });
+        Object.assign(headers, prepared.headers);
+        return new Response(prepared.rejected ? prepared.error : base64EncodeUtf8(prepared.content), {
+            status: prepared.rejected ? 406 : 200, headers
+        });
     }
 
 
     // [Subconverter API] URL 参数优先级高于全局/Profile 设置
-    const finalSkipCertVerify = urlScv !== null ? (urlScv === 'true' || urlScv === '1') : shouldSkipCertificateVerify;
+    const finalSkipCertVerify = urlScv !== null ? (urlScv === 'true' || urlScv === '1') : (shouldSkipCertificateVerify ? true : undefined);
     const finalEnableUdp = urlUdp !== null ? (urlUdp === 'true' || urlUdp === '1') : shouldEnableUdp;
-    const finalEnableTfo = urlTfo === 'true' || urlTfo === '1';
+    const finalEnableTfo = urlTfo === null ? undefined : (urlTfo === 'true' || urlTfo === '1');
 
     const builtinOptions = {
         ...resolveBuiltinRequestOptions({ searchParams: url.searchParams, userAgent: userAgentHeader }),
@@ -495,6 +534,9 @@ export async function handleMisubRequest(context) {
         skipCertVerify: finalSkipCertVerify,
         enableUdp: finalEnableUdp,
         enableTfo: finalEnableTfo,
+        // Names have already passed the configured emoji/rename pipeline.
+        addFlagEmoji: false,
+        uriTarget,
         ruleLevel: ruleLevel, // 统一后的规则等级
         isMeta: isMetaCore(userAgentHeader, url.searchParams)
     };
@@ -503,30 +545,7 @@ export async function handleMisubRequest(context) {
 
     if (targetFormat === 'clash') {
         try {
-            const totalUserInfo = targetMisubs.reduce((acc, sub) => {
-                if (sub.enabled && sub.userInfo) {
-                    return {
-                        upload: (acc.upload || 0) + (sub.userInfo.upload || 0),
-                        download: (acc.download || 0) + (sub.userInfo.download || 0),
-                        total: (acc.total || 0) + (sub.userInfo.total || 0),
-                        expire: Math.max(acc.expire || 0, sub.userInfo.expire || 0)
-                    };
-                }
-                return acc;
-            }, { upload: 0, download: 0, total: 0, expire: 0 });
-
-            const safeUserInfo = {
-                upload: isFinite(totalUserInfo.upload) ? totalUserInfo.upload : 0,
-                download: isFinite(totalUserInfo.download) ? totalUserInfo.download : 0,
-                total: isFinite(totalUserInfo.total) ? totalUserInfo.total : 0,
-                expire: isFinite(totalUserInfo.expire) ? totalUserInfo.expire : 0
-            };
-
-            const userInfoHeader = safeUserInfo.total > 0 
-                ? `upload=${safeUserInfo.upload}; download=${safeUserInfo.download}; total=${safeUserInfo.total}; expire=${safeUserInfo.expire}`
-                : null;
-
-            let { content: finalContent, contentType, headers: resultHeaders } = await ProcessorService.renderOutput({
+            let { content: finalContent, contentType, headers: resultHeaders, status = 200 } = await ProcessorService.renderOutput({
                 targetFormat,
                 combinedNodeList,
                 subName,
@@ -537,6 +556,11 @@ export async function handleMisubRequest(context) {
                 storageAdapter,
                 userInfoHeader
             });
+
+            if (contentType?.includes('yaml')) {
+                const renderedProxies = yaml.load(finalContent)?.proxies;
+                if (Array.isArray(renderedProxies)) cacheHeaders['X-Node-Count'] = String(renderedProxies.length);
+            }
 
             // [Subconverter API] 处理 list=true 逻辑：仅输出节点片段
             if (urlList) {
@@ -560,13 +584,10 @@ export async function handleMisubRequest(context) {
                 'Access-Control-Allow-Origin': '*'
             });
 
-            if (userInfoHeader) {
-                responseHeaders.set('Subscription-Userinfo', userInfoHeader);
-                responseHeaders.set('Profile-Update-Interval', String(config.UpdateInterval || 24));
-            }
+            Object.entries(subscriptionHeaders).forEach(([key, value]) => responseHeaders.set(key, value));
 
-            Object.entries(resultHeaders).forEach(([k, v]) => responseHeaders.set(k, v));
             Object.entries(cacheHeaders).forEach(([key, value]) => responseHeaders.set(key, value));
+            Object.entries(resultHeaders).forEach(([k, v]) => responseHeaders.set(k, v));
 
             if (!url.searchParams.has('callback_token') && !shouldSkipLogging) {
                 const clientIp = request.headers.get('CF-Connecting-IP')
@@ -597,17 +618,21 @@ export async function handleMisubRequest(context) {
                 }
             }
 
-            return new Response(finalContent || '', { headers: responseHeaders });
+            return new Response(finalContent || '', { status, headers: responseHeaders });
 
         } catch (e) {
             console.error(`[Builtin${targetFormat}] Generation failed:`, e);
         }
     }
 
-    const base64Headers = { "Content-Type": "text/plain; charset=utf-8", 'Cache-Control': 'no-store, no-cache' };
+    const base64Headers = { "Content-Type": "text/plain; charset=utf-8", 'Cache-Control': 'no-store, no-cache', ...subscriptionHeaders };
     Object.entries(cacheHeaders).forEach(([key, value]) => {
         base64Headers[key] = value;
     });
 
-    return new Response(base64EncodeUtf8(serializeUriSubscription(combinedNodeList)), { headers: base64Headers });
+    const prepared = prepareUriSubscription(combinedNodeList, { target: uriTarget });
+    Object.assign(base64Headers, prepared.headers);
+    return new Response(prepared.rejected ? prepared.error : base64EncodeUtf8(prepared.content), {
+        status: prepared.rejected ? 406 : 200, headers: base64Headers
+    });
 }

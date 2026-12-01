@@ -1,8 +1,17 @@
+import { parseWireguardUri } from './wireguard-compat.js';
+import { parseTuicUri } from './tuic-compat.js';
+import { parseAnytlsUri } from './anytls-compat.js';
+
 /**
  * 支持特殊参数：dialer-proxy、reality-opts 等
  */
 
+import { applyV2rayParams, vmessConfigToParams } from '../../src/shared/v2ray-transport.js';
 import { extractNodeMetadata } from '../modules/utils/metadata-extractor.js';
+import { parseHostPort } from '../../src/shared/uri-codec.js';
+import { shadowsocksUriToProxy } from '../../src/shared/shadowsocks-uri.js';
+import { socksUriToProxy } from '../../src/shared/socks-uri.js';
+import { hysteria2UriToProxy } from '../../src/shared/hysteria2-uri.js';
 
 /**
  * 解析 URL 查询参数
@@ -55,30 +64,6 @@ function base64Decode(str) {
 }
 
 /**
- * 解析服务器和端口
- * @param {string} hostPort - host:port 字符串
- * @returns {{server: string, port: number}}
- */
-function parseHostPort(hostPort) {
-    // 处理 IPv6: [::1]:port
-    if (hostPort.startsWith('[')) {
-        const closeBracket = hostPort.indexOf(']');
-        if (closeBracket !== -1) {
-            const server = hostPort.substring(1, closeBracket);
-            const after = hostPort.substring(closeBracket + 1);
-            const port = after.startsWith(':') ? parseInt(after.substring(1)) : 443;
-            return { server, port };
-        }
-    }
-
-    const parts = hostPort.split(':');
-    return {
-        server: parts[0],
-        port: parseInt(parts[1]) || 443
-    };
-}
-
-/**
  * 将 VLESS URL 转换为 Clash 代理对象
  * @param {string} url - VLESS URL
  * @returns {Object|null} Clash 代理对象
@@ -115,115 +100,7 @@ function parseVlessUrl(url) {
             uuid
         };
 
-        // 网络类型
-        const network = params.get('type') || 'tcp';
-        if (network !== 'tcp') {
-            proxy.network = network;
-        }
-
-        // WebSocket 配置
-        if (network === 'ws') {
-            const wsOpts = {};
-            if (params.get('path')) wsOpts.path = params.get('path');
-            if (params.get('host')) {
-                wsOpts.headers = { Host: params.get('host') };
-            }
-            if (Object.keys(wsOpts).length > 0) {
-                proxy['ws-opts'] = wsOpts;
-            }
-        }
-        
-        // xHTTP 配置 (Loon 3.0+ / Xray 1.8.7+)
-        if (network === 'xhttp') {
-            const xhttpOpts = {};
-            const path = params.get('xhttp-path') || params.get('path');
-            const host = params.get('xhttp-host') || params.get('host') || params.get('sni');
-            if (path) xhttpOpts.path = path;
-            if (host) {
-                xhttpOpts.host = host;
-                xhttpOpts.headers = { Host: host };
-            }
-            if (params.get('mode')) xhttpOpts.mode = params.get('mode');
-            if (Object.keys(xhttpOpts).length > 0) {
-                proxy['xhttp-opts'] = xhttpOpts;
-            }
-        }
-
-        // gRPC 配置
-        if (network === 'grpc') {
-            const grpcOpts = {};
-            if (params.get('serviceName')) {
-                grpcOpts['grpc-service-name'] = params.get('serviceName');
-            }
-            if (params.get('mode')) {
-                grpcOpts['grpc-mode'] = params.get('mode');
-            }
-            if (Object.keys(grpcOpts).length > 0) {
-                proxy['grpc-opts'] = grpcOpts;
-            }
-        }
-
-        // HTTPUpgrade 配置
-        if (network === 'httpupgrade') {
-            const httpupgradeOpts = {};
-            if (params.get('path')) httpupgradeOpts.path = params.get('path');
-            if (params.get('host')) httpupgradeOpts.host = params.get('host');
-            if (Object.keys(httpupgradeOpts).length > 0) {
-                proxy['httpupgrade-opts'] = httpupgradeOpts;
-            }
-        }
-
-        // 安全配置
-        const security = params.get('security') || 'none';
-
-        if (security === 'reality') {
-            proxy.tls = true;
-            const realityOpts = {};
-            if (params.get('pbk')) realityOpts['public-key'] = params.get('pbk');
-            if (params.get('sid')) realityOpts['short-id'] = params.get('sid');
-            if (params.get('spx')) realityOpts['spider-x'] = params.get('spx');
-            if (Object.keys(realityOpts).length > 0) {
-                proxy['reality-opts'] = realityOpts;
-            }
-        } else if (security === 'tls') {
-            proxy.tls = true;
-        }
-
-        // Skip cert verify (统一支持 allowInsecure 和 insecure)
-        if (params.get('allowInsecure') === '1' || params.get('insecure') === '1') {
-            proxy['skip-cert-verify'] = true;
-        }
-
-// SNI (支持 sni 和 peer 两种参数名，Shadowrocket 使用 peer)
-      if (params.get('sni')) {
-        proxy.servername = params.get('sni');
-        proxy.sni = params.get('sni');
-      } else if (params.get('peer')) {
-        proxy.servername = params.get('peer');
-        proxy.sni = params.get('peer');
-      }
-
-        // Fingerprint
-        if (params.get('fp')) {
-            proxy['client-fingerprint'] = params.get('fp');
-        }
-
-        // Flow (XTLS)
-        if (params.get('flow')) {
-            proxy.flow = params.get('flow');
-        }
-
-        // ALPN
-        if (params.get('alpn')) {
-            proxy.alpn = params.get('alpn').split(',');
-        }
-
-        // [重要] dialer-proxy 链式代理
-        if (params.get('dp')) {
-            proxy['dialer-proxy'] = params.get('dp');
-        }
-
-        return proxy;
+        return applyV2rayParams(proxy, params);
     } catch (e) {
         console.error('解析 VLESS URL 失败:', e);
         return null;
@@ -269,54 +146,7 @@ function parseTrojanUrl(url) {
             password
         };
 
-        // 网络类型
-        const network = params.get('type') || 'tcp';
-        if (network !== 'tcp') {
-            proxy.network = network;
-        }
-
-        // WebSocket 配置
-        if (network === 'ws') {
-            const wsOpts = {};
-            if (params.get('path')) wsOpts.path = params.get('path');
-            if (params.get('host')) {
-                wsOpts.headers = { Host: params.get('host') };
-            }
-            if (Object.keys(wsOpts).length > 0) {
-                proxy['ws-opts'] = wsOpts;
-            }
-        }
-
-        if (network === 'grpc') {
-            const serviceName = params.get('serviceName') || params.get('service_name') || params.get('grpc-service-name');
-            if (serviceName) proxy['grpc-opts'] = { 'grpc-service-name': serviceName };
-        }
-
-        // SNI (支持 sni 和 peer 两种参数名，Shadowrocket 使用 peer)
-        if (params.get('sni')) {
-            proxy.servername = params.get('sni');
-            proxy.sni = params.get('sni');
-        } else if (params.get('peer')) {
-            proxy.servername = params.get('peer');
-            proxy.sni = params.get('peer');
-        }
-
-        // Fingerprint
-        if (params.get('fp')) {
-            proxy['client-fingerprint'] = params.get('fp');
-        }
-
-        // Skip cert verify
-        if (params.get('allowInsecure') === '1') {
-            proxy['skip-cert-verify'] = true;
-        }
-
-        // [重要] dialer-proxy 链式代理
-        if (params.get('dp')) {
-            proxy['dialer-proxy'] = params.get('dp');
-        }
-
-        return proxy;
+        return applyV2rayParams(proxy, params);
     } catch (e) {
         console.error('解析 Trojan URL 失败:', e);
         return null;
@@ -356,131 +186,11 @@ function parseVmessUrl(url) {
             cipher: config.scy || 'auto'
         };
 
-        // 网络类型
-        const network = config.net || 'tcp';
-        if (network !== 'tcp') {
-            proxy.network = network;
-        }
-
-        // WebSocket 配置
-        if (network === 'ws') {
-            const wsOpts = {};
-            if (config.path) wsOpts.path = config.path;
-            if (config.host) {
-                wsOpts.headers = { Host: config.host };
-            }
-            if (Object.keys(wsOpts).length > 0) {
-                proxy['ws-opts'] = wsOpts;
-            }
-        }
-
-        // gRPC 配置
-        if (network === 'grpc') {
-            const grpcOpts = {};
-            if (config.path) grpcOpts['grpc-service-name'] = config.path; // vmess json sometimes use path for serviceName
-            if (config.host) grpcOpts['grpc-service-name'] = config.host; 
-            if (Object.keys(grpcOpts).length > 0) {
-                proxy['grpc-opts'] = grpcOpts;
-            }
-        }
-
-        // H2 (HTTP/2) 配置
-        if (network === 'h2') {
-            const h2Opts = {};
-            if (config.path) h2Opts.path = config.path;
-            if (config.host) h2Opts.host = config.host.split(',').map(h => h.trim());
-            if (Object.keys(h2Opts).length > 0) {
-                proxy['h2-opts'] = h2Opts;
-            }
-        }
-
-        // HTTP 配置
-        if (network === 'http') {
-            const httpOpts = {
-                path: config.path || '/',
-                headers: {
-                    Host: config.host ? config.host.split(',').map(h => h.trim()) : []
-                }
-            };
-            proxy['http-opts'] = httpOpts;
-        }
-
-        // QUIC 配置
-        if (network === 'quic') {
-            const quicOpts = {};
-            if (config.type) quicOpts.header = { type: config.type };
-            if (config.host) quicOpts.security = config.host;
-            if (config.path) quicOpts.key = config.path;
-            if (Object.keys(quicOpts).length > 0) {
-                proxy['quic-opts'] = quicOpts;
-            }
-        }
-
-        // TLS
-        if (config.tls === 'tls' || config.tls === 'reality') {
-            proxy.tls = true;
-            if (config.sni) proxy.servername = config.sni;
-            if (config.fp) proxy['client-fingerprint'] = config.fp;
-            if (config.alpn) proxy.alpn = String(config.alpn).split(',').map(s => s.trim());
-        }
-
-        // UDP
-        // proxy.udp = true;
-
-        return proxy;
+        return applyV2rayParams(proxy, vmessConfigToParams(config));
     } catch (e) {
         console.error('解析 VMess URL 失败:', e);
         return null;
     }
-}
-
-/**
- * 解析 Shadowsocks 插件参数 (SIP002)
- * 格式: plugin-name;opt1=val1;opt2=val2
- */
-function normalizeSsPluginOption(key, value) {
-    if (key === 'mux') {
-        if (value === '1' || value === 'true') return true;
-        if (value === '0' || value === 'false') return false;
-    }
-    return value;
-}
-
-function parseSsPlugin(pluginStr) {
-    if (!pluginStr) return null;
-    // Split on unescaped semicolons so SIP003 option values survive.
-    const parts = [''];
-    for (let i = 0; i < pluginStr.length; i++) {
-        const ch = pluginStr[i];
-        if (ch === '\\' && i + 1 < pluginStr.length) {
-            parts[parts.length - 1] += ch + pluginStr[++i];
-        } else if (ch === ';') {
-            parts.push('');
-        } else {
-            parts[parts.length - 1] += ch;
-        }
-    }
-    const name = parts[0];
-    const opts = {};
-    for (let i = 1; i < parts.length; i++) {
-        const item = parts[i];
-        if (!item) continue;
-        const eqIndex = item.indexOf('=');
-        if (eqIndex === -1) {
-            // 布尔值标识位，例如 "tls"
-            opts[item] = true;
-        } else {
-            const key = item.substring(0, eqIndex);
-            let val = item.substring(eqIndex + 1);
-            // 处理 SIP002 转义：\= -> =, \; -> ;, \? -> ?
-            val = val.replace(/\\([\\;=?:])/g, '$1');
-            // 尝试处理布尔值字符串
-            if (val === 'true') val = true;
-            if (val === 'false') val = false;
-            opts[key] = normalizeSsPluginOption(key, val);
-        }
-    }
-    return { name, opts };
 }
 
 /**
@@ -490,140 +200,8 @@ function parseSsPlugin(pluginStr) {
  */
 function parseSsUrl(url) {
     try {
-        // ss://base64(method:password)@server:port#name
-        // 或 ss://base64(method:password@server:port)#name
-        // [SIP002] 格式支持插件：ss://userInfo@server:port?plugin=xxx#name
-        let body = url.substring(5); // 去掉 ss://
-        const name = extractName(url);
-        const params = parseQueryParams(url);
-
-        // 去掉 fragment
-        const hashIndex = body.indexOf('#');
-        if (hashIndex !== -1) body = body.substring(0, hashIndex);
-
-        // 去掉 query 部分，保留核心 body 用于解析用户信息和服务器
-        const queryIndex = body.indexOf('?');
-        if (queryIndex !== -1) {
-            body = body.substring(0, queryIndex);
-        }
-
-        let method, password, server, port;
-
-        const atIndex = body.lastIndexOf('@');
-        if (atIndex !== -1) {
-            // SIP002 格式: base64(method:password)@server:port 或 SIP022 明文 method:password@server:port
-            const userInfo = body.substring(0, atIndex);
-            const serverPart = body.substring(atIndex + 1).replace(/\/+$/, '');
-
-            // 解码 userInfo
-            let decoded;
-            let isPlainUserInfo = false;
-            try {
-                if (userInfo.includes(':')) {
-                    isPlainUserInfo = true;
-                    decoded = userInfo;
-                } else {
-                    let normalized = userInfo.replace(/-/g, '+').replace(/_/g, '/');
-                    while (normalized.length % 4) normalized += '=';
-                    decoded = atob(normalized);
-                }
-            } catch {
-                isPlainUserInfo = true;
-                decoded = userInfo;
-            }
-
-            const colonIndex = decoded.indexOf(':');
-            if (colonIndex !== -1) {
-                method = decoded.substring(0, colonIndex);
-                password = decoded.substring(colonIndex + 1);
-                if (isPlainUserInfo && password.includes('%')) {
-                    try {
-                        password = decodeURIComponent(password);
-                    } catch {
-                        // ignore malformed percent sequences
-                    }
-                }
-            }
-
-            const parsed = parseHostPort(serverPart);
-            server = parsed.server;
-            port = parsed.port;
-        } else {
-            // 旧格式: base64(method:password@server:port)
-            let normalized = body.replace(/-/g, '+').replace(/_/g, '/');
-            while (normalized.length % 4) normalized += '=';
-            const decoded = atob(normalized);
-
-            const atIdx = decoded.lastIndexOf('@');
-            if (atIdx !== -1) {
-                const userPart = decoded.substring(0, atIdx);
-                const serverPart = decoded.substring(atIdx + 1).replace(/\/+$/, '');
-
-                const colonIndex = userPart.indexOf(':');
-                if (colonIndex !== -1) {
-                    method = userPart.substring(0, colonIndex);
-                    password = userPart.substring(colonIndex + 1);
-                }
-
-                const parsed = parseHostPort(serverPart);
-                server = parsed.server;
-                port = parsed.port;
-            }
-        }
-
-        if (!method || !password || !server || !port) {
-            return null;
-        }
-
-        const proxy = {
-            name: name || `SS-${server}`,
-            type: 'ss',
-            server,
-            port,
-            cipher: method,
-            password
-        };
-
-        // [核心修复] 解析并补全插件信息
-        const pluginStr = params.get('plugin');
-        if (pluginStr) {
-            const pluginDetails = parseSsPlugin(pluginStr);
-            if (pluginDetails) {
-                const rawName = (pluginDetails.name || '').trim().toLowerCase();
-                const opts = pluginDetails.opts || {};
-
-                if (rawName === 'simple-obfs' || rawName === 'obfs-local' || rawName === 'obfs') {
-                    proxy.plugin = 'obfs';
-                    const normalizedOpts = {};
-                    const mode = opts.mode || opts.obfs;
-                    const host = opts.host || opts['obfs-host'];
-                    const uri = opts.uri || opts['obfs-uri'];
-                    if (mode) normalizedOpts.mode = mode;
-                    if (host) normalizedOpts.host = host;
-                    if (uri) normalizedOpts.uri = uri;
-                    proxy['plugin-opts'] = normalizedOpts;
-                } else {
-                    proxy.plugin = pluginDetails.name;
-                    proxy['plugin-opts'] = opts;
-
-                    // 协议兼容性映射 (TLS / Host，仅适用于 v2ray-plugin 等传输插件)
-                    if (opts.tls || (typeof opts.mode === 'string' && opts.mode.includes('tls')) || opts.security === 'tls') {
-                        proxy.tls = true;
-                    }
-                    if (opts.host) {
-                        proxy.sni = opts.host;
-                        proxy.servername = opts.host;
-                    }
-                }
-            }
-        }
-
-        // UDP
-        // proxy.udp = true;
-
-        return proxy;
-    } catch (e) {
-        console.error('解析 SS URL 失败:', e);
+        return shadowsocksUriToProxy(url);
+    } catch {
         return null;
     }
 }
@@ -635,70 +213,10 @@ function parseSsUrl(url) {
  */
 function parseHysteria2Url(url) {
     try {
-        // hysteria2://password@server:port?params#name
-        // hy2://password@server:port?params#name
-        const prefixLen = url.startsWith('hysteria2://') ? 12 : 6;
-        const body = url.substring(prefixLen);
-
-        const atIndex = body.indexOf('@');
-        if (atIndex === -1) return null;
-
-        let password = body.substring(0, atIndex);
-        try {
-            password = decodeURIComponent(password);
-        } catch { }
-
-        let serverPart = body.substring(atIndex + 1);
-        const queryIndex = serverPart.indexOf('?');
-        const hashIndex = serverPart.indexOf('#');
-
-        if (queryIndex !== -1) {
-            serverPart = serverPart.substring(0, queryIndex);
-        } else if (hashIndex !== -1) {
-            serverPart = serverPart.substring(0, hashIndex);
-        }
-
-        const { server, port } = parseHostPort(serverPart);
-        const params = parseQueryParams(url);
-        const name = extractName(url);
-
-        const proxy = {
-            name: name || `Hysteria2-${server}`,
-            type: 'hysteria2',
-            server,
-            port,
-            password
-        };
-
-        // SNI
-        if (params.get('sni')) {
-            proxy.servername = params.get('sni');
-            proxy.sni = params.get('sni');
-        }
-
-        // Skip cert verify
-        if (params.get('insecure') === '1' || params.get('allowInsecure') === '1') {
-            proxy['skip-cert-verify'] = true;
-        }
-
-        // Obfs
-        if (params.get('obfs')) {
-            proxy.obfs = params.get('obfs');
-            if (params.get('obfs-password')) {
-                proxy['obfs-password'] = params.get('obfs-password');
-            }
-        }
-
-        // [重要] dialer-proxy 链式代理
-        if (params.get('dp')) {
-            proxy['dialer-proxy'] = params.get('dp');
-        }
-
-return proxy;
-} catch (e) {
-console.error('解析 Hysteria2 URL 失败:', e);
-return null;
-}
+        return hysteria2UriToProxy(url);
+    } catch {
+        return null;
+    }
 }
 
 /**
@@ -708,140 +226,13 @@ return null;
  */
 function parseTuicUrl(url) {
     try {
-        // tuic://token@server:port?sni=xxx&alpn=xxx#name
-        const body = url.substring(7); // 去掉 tuic://
-
-        const atIndex = body.indexOf('@');
-        if (atIndex === -1) return null;
-
-        let token = body.substring(0, atIndex);
-        try {
-            token = decodeURIComponent(token);
-        } catch { }
-
-        const tokenParts = token.split(':');
-        const uuid = tokenParts[0] || '';
-        const password = tokenParts[1] || '';
-
-        let serverPart = body.substring(atIndex + 1);
-        const queryIndex = serverPart.indexOf('?');
-        const hashIndex = serverPart.indexOf('#');
-
-        if (queryIndex !== -1) {
-            serverPart = serverPart.substring(0, queryIndex);
-        } else if (hashIndex !== -1) {
-            serverPart = serverPart.substring(0, hashIndex);
-        }
-
-        const { server, port } = parseHostPort(serverPart);
-        const params = parseQueryParams(url);
-        const name = extractName(url);
-
-        const proxy = {
-            name: name || `TUIC-${server}`,
-            type: 'tuic',
-            server,
-            port,
-            uuid,
-            password
-        };
-
-        // SNI
-        const sni = params.get('sni');
-        if (sni) {
-            proxy.servername = sni;
-            proxy.sni = sni;
-        }
-
-        // ALPN
-        if (params.get('alpn')) {
-            proxy.alpn = params.get('alpn').split(',');
-        }
-
-        // Skip cert verify
-        if (params.get('allowInsecure') === '1' || params.get('insecure') === '1' || params.get('allow_insecure') === '1') {
-            proxy['skip-cert-verify'] = true;
-        }
-        
-        // 拥塞控制
-        const congestionControl = params.get('congestion_control') || params.get('congestion-control') || params.get('congestion-controller');
-        if (congestionControl) {
-            proxy['congestion-controller'] = congestionControl;
-        }
-
-        // UDP Relay Mode
-        const udpRelayMode = params.get('udp_relay_mode') || params.get('udp-relay-mode');
-        if (udpRelayMode) {
-            proxy['udp-relay-mode'] = udpRelayMode;
-        }
-
-        // sing-box extension: UDP over stream. Conflicts with udp-relay-mode in sing-box,
-        // but preserve both input fields so target renderers can decide how to emit them.
-        const udpOverStream = params.get('udp_over_stream') || params.get('udp-over-stream');
-        if (udpOverStream === '1' || udpOverStream === 'true') {
-            proxy['udp-over-stream'] = true;
-        } else if (udpOverStream === '0' || udpOverStream === 'false') {
-            proxy['udp-over-stream'] = false;
-        }
-
-        const zeroRttHandshake = params.get('zero_rtt_handshake') || params.get('zero-rtt-handshake') || params.get('reduce_rtt') || params.get('reduce-rtt');
-        if (zeroRttHandshake === '1' || zeroRttHandshake === 'true') {
-            proxy['zero-rtt-handshake'] = true;
-            proxy['reduce-rtt'] = true;
-        } else if (zeroRttHandshake === '0' || zeroRttHandshake === 'false') {
-            proxy['zero-rtt-handshake'] = false;
-            proxy['reduce-rtt'] = false;
-        }
-
-        if (params.get('heartbeat')) {
-            proxy.heartbeat = params.get('heartbeat');
-        }
-        if (params.get('heartbeat_interval') || params.get('heartbeat-interval')) {
-            proxy['heartbeat-interval'] = params.get('heartbeat_interval') || params.get('heartbeat-interval');
-        }
-        if (params.get('request_timeout') || params.get('request-timeout')) {
-            proxy['request-timeout'] = Number(params.get('request_timeout') || params.get('request-timeout'));
-        }
-        if (params.get('cwnd')) {
-            proxy.cwnd = Number(params.get('cwnd'));
-        }
-        if (params.get('bbr_profile') || params.get('bbr-profile')) {
-            proxy['bbr-profile'] = params.get('bbr_profile') || params.get('bbr-profile');
-        }
-        if (params.get('max_udp_relay_packet_size') || params.get('max-udp-relay-packet-size')) {
-            proxy['max-udp-relay-packet-size'] = Number(params.get('max_udp_relay_packet_size') || params.get('max-udp-relay-packet-size'));
-        }
-        if (params.get('max_open_streams') || params.get('max-open-streams')) {
-            proxy['max-open-streams'] = Number(params.get('max_open_streams') || params.get('max-open-streams'));
-        }
-
-        const disableSni = params.get('disable_sni') || params.get('disable-sni');
-        if (disableSni === '1' || disableSni === 'true') {
-            proxy['disable-sni'] = true;
-        } else if (disableSni === '0' || disableSni === 'false') {
-            proxy['disable-sni'] = false;
-        }
-
-        const fastOpen = params.get('fast_open') || params.get('fast-open');
-        if (fastOpen === '1' || fastOpen === 'true') {
-            proxy['fast-open'] = true;
-        } else if (fastOpen === '0' || fastOpen === 'false') {
-            proxy['fast-open'] = false;
-        }
-
-        // [重要] dialer-proxy 链式代理
-        if (params.get('dp')) {
-            proxy['dialer-proxy'] = params.get('dp');
-        }
-
-        proxy.udp = true;
-
-        return proxy;
-    } catch (e) {
-        console.error('解析 TUIC URL 失败:', e);
+        return parseTuicUri(url);
+    } catch (error) {
+        console.error('Invalid TUIC URI:', error.message);
         return null;
     }
 }
+
 
 /**
 * 将 WireGuard URL 转换为 Clash 代理对象
@@ -849,99 +240,14 @@ function parseTuicUrl(url) {
 * @returns {Object|null} Clash 代理对象
 */
 function parseWireguardUrl(url) {
-try {
-// wireguard://privatekey@server:port?params#name
-const body = url.substring('wireguard://'.length);
-
-const atIndex = body.indexOf('@');
-if (atIndex === -1) return null;
-
-let privateKey = body.substring(0, atIndex);
-try {
-privateKey = decodeURIComponent(privateKey);
-} catch { }
-
-let serverPart = body.substring(atIndex + 1);
-const queryIndex = serverPart.indexOf('?');
-const hashIndex = serverPart.indexOf('#');
-
-if (queryIndex !== -1) {
-serverPart = serverPart.substring(0, queryIndex);
-} else if (hashIndex !== -1) {
-serverPart = serverPart.substring(0, hashIndex);
+    try {
+        return parseWireguardUri(url);
+    } catch (error) {
+        console.error('Invalid WireGuard URI:', error.message);
+        return null;
+    }
 }
 
-const { server, port } = parseHostPort(serverPart);
-const params = parseQueryParams(url);
-const name = extractName(url);
-
-const proxy = {
-name: name || `WireGuard-${server}`,
-type: 'wireguard',
-server,
-port,
-'private-key': privateKey,
-'remote-dns-resolve': true,
-udp: true
-};
-
-// 公钥
-const publicKey = params.get('publickey') || params.get('public-key');
-if (publicKey) {
-proxy['public-key'] = publicKey;
-}
-
-// 本地地址
-const address = params.get('address');
-if (address) {
-proxy.ip = address.split(',').map(a => a.trim());
-}
-
-// Allowed IPs
-const allowedIPs = params.get('allowedips') || params.get('allowed-ips');
-if (allowedIPs) {
-proxy['allowed-ips'] = allowedIPs.split(',').map(a => a.trim());
-}
-
-// Reserved (Cloudflare WARP)
-const reserved = params.get('reserved');
-if (reserved) {
-const reservedArr = reserved.split(',').map(n => parseInt(n.trim()));
-if (reservedArr.every(n => !isNaN(n))) {
-proxy.reserved = reservedArr;
-}
-}
-
-// MTU
-const mtu = params.get('mtu');
-if (mtu) {
-proxy.mtu = parseInt(mtu);
-}
-
-// DNS
-const dns = params.get('dns');
-if (dns) {
-proxy.dns = dns.split(',').map(d => d.trim());
-}
-
-// Keepalive
-const keepalive = params.get('keepalive');
-if (keepalive) {
-proxy['persistent-keepalive'] = parseInt(keepalive);
-}
-
-// Preshared Key
-const presharedKey = params.get('presharedkey') || params.get('preshared-key');
-if (presharedKey) {
-proxy['preshared-key'] = presharedKey;
-}
-
-return proxy;
-} catch (e) {
-console.error('解析 WireGuard URL 失败:', e);
-return null;
-}
-}
 
 /**
 * 将 Snell URL 转换为 Clash 代理对象
@@ -1007,56 +313,13 @@ function parseSnellUrl(url) {
  */
 function parseAnytlsUrl(url) {
     try {
-        const body = url.substring(9);
-        let password = '';
-        let serverPart = '';
-        const atIndex = body.indexOf('@');
-        if (atIndex !== -1) {
-            password = body.substring(0, atIndex);
-            try { password = decodeURIComponent(password); } catch { }
-            serverPart = body.substring(atIndex + 1);
-        } else {
-            serverPart = body;
-        }
-
-        const queryIndex = serverPart.indexOf('?');
-        const hashIndex = serverPart.indexOf('#');
-        let hostPortStr = serverPart;
-        if (queryIndex !== -1) {
-            hostPortStr = serverPart.substring(0, queryIndex);
-        } else if (hashIndex !== -1) {
-            hostPortStr = serverPart.substring(0, hashIndex);
-        }
-
-        const { server, port } = parseHostPort(hostPortStr);
-        const safePort = isNaN(port) ? 443 : port;
-        const params = parseQueryParams(url);
-        const name = extractName(url);
-
-        const proxy = { 
-            name: name || `AnyTLS-${server}`, 
-            type: 'anytls', 
-            server, 
-            port: safePort, 
-            password 
-        };
-        
-        const sni = params.get('sni') || params.get('peer');
-        if (sni) {
-            proxy.servername = sni;
-            proxy.sni = sni;
-        }
-        
-        if (params.get('alpn')) proxy.alpn = params.get('alpn').split(',');
-        if (params.get('insecure') === '1' || params.get('allowInsecure') === '1') proxy['skip-cert-verify'] = true;
-
-        proxy.udp = true;
-        return proxy;
-    } catch (e) {
-        console.error('解析 AnyTLS URL 失败:', e);
+        return parseAnytlsUri(url);
+    } catch (error) {
+        console.error('Invalid AnyTLS URI:', error.message);
         return null;
     }
 }
+
 
 /**
  * 将 HTTPS URL 转换为 Clash 代理对象
@@ -1133,66 +396,11 @@ function parseHttpsUrl(url) {
  */
 function parseSocks5Url(url) {
     try {
-        // socks5://username:password@server:port?tls=1#name
-        const body = url.substring(9);
-        const atIndex = body.indexOf('@');
-        if (atIndex === -1) return null;
-
-        let userInfo = body.substring(0, atIndex);
-        let serverPart = body.substring(atIndex + 1);
-
-        const queryIndex = serverPart.indexOf('?');
-        const hashIndex = serverPart.indexOf('#');
-        if (queryIndex !== -1) {
-            serverPart = serverPart.substring(0, queryIndex);
-        } else if (hashIndex !== -1) {
-            serverPart = serverPart.substring(0, hashIndex);
-        }
-
-        const { server, port } = parseHostPort(serverPart);
-        const params = parseQueryParams(url);
-        const name = extractName(url);
-
-        let username = '';
-        let password = '';
-        const colonIndex = userInfo.indexOf(':');
-        if (colonIndex !== -1) {
-            username = decodeURIComponent(userInfo.substring(0, colonIndex));
-            password = decodeURIComponent(userInfo.substring(colonIndex + 1));
-        } else {
-            username = decodeURIComponent(userInfo);
-        }
-
-        const useTls = params.get('tls') === '1' || params.get('tls') === 'true' || params.get('secure') === '1';
-        const proxy = {
-            name: name || `SOCKS5-${server}`,
-            type: useTls ? 'socks5-tls' : 'socks5',
-            server,
-            port,
-            username,
-            password,
-            udp: false
-        };
-
-        if (params.get('sni')) {
-            proxy.servername = params.get('sni');
-            proxy.sni = params.get('sni');
-        } else if (params.get('peer')) {
-            proxy.servername = params.get('peer');
-            proxy.sni = params.get('peer');
-        }
-
-        if (params.get('allowInsecure') === '1' || params.get('insecure') === '1') {
-            proxy['skip-cert-verify'] = true;
-        }
-
-        return proxy;
-    } catch (e) {
-        console.error('解析 SOCKS5 URL 失败:', e);
+        return socksUriToProxy(url);
+    } catch {
         return null;
     }
 }
-
 
 /**
  * 将 SSR URL 转换为 Clash 代理对象
@@ -1320,7 +528,7 @@ export function urlToClashProxy(url) {
         return parseAnytlsUrl(url);
     } else if (lowerUrl.startsWith('https://') || lowerUrl.startsWith('http://')) {
         return parseHttpsUrl(url);
-    } else if (lowerUrl.startsWith('socks5://')) {
+    } else if (lowerUrl.startsWith('socks5://') || lowerUrl.startsWith('socks://')) {
         return parseSocks5Url(url);
     }
 
@@ -1359,7 +567,7 @@ export function urlsToClashProxies(urls, options = {}) {
                 }
             }
             
-            if (options.skipCertVerify) proxy['skip-cert-verify'] = true;
+            if (typeof options.skipCertVerify === 'boolean') proxy['skip-cert-verify'] = options.skipCertVerify;
 
             // [智能增强] 注入元数据
             proxy.metadata = extractNodeMetadata(proxy.name);

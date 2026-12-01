@@ -1,18 +1,18 @@
+import { normalizeHysteria2Uri } from '../../../src/shared/uri-codec.js';
+import { normalizeShadowsocksUri } from '../../../src/shared/shadowsocks-uri.js';
+import { getUriCompatibilityWarnings } from '../../../src/shared/uri-compatibility.js';
+
+export { getUriCompatibilityWarnings };
+
 // SIP002: AEAD-2022 uses a literal method separator and percent-encoded
 // password, not base64-wrapped userinfo. Do this only for URI subscriptions.
-export function serializeUriSubscription(nodeList) {
-    return nodeList.split('\n').map(line => line.replace(
-        /^(ss:\/\/2022-blake3-[a-z0-9-]+:)([^@\s]+)(@[^\r\n]+)/i,
-        (original, prefix, password, suffix) => {
-            try {
-                const decoded = decodeURIComponent(password);
-                if (!/^[A-Za-z0-9+/_=-]+(?::[A-Za-z0-9+/_=-]+)*$/.test(decoded)) {
-                    return original;
-                }
-                return prefix + encodeURIComponent(decoded) + suffix;
-            } catch {
-                return original;
-            }
+export function serializeUriSubscription(nodeList, options = {}) {
+    return nodeList.split('\n').map(line => {
+        const ending = line.endsWith('\r') ? '\r' : '';
+        if (ending) line = line.slice(0, -1);
+        if (typeof options.onWarning === 'function') {
+            for (const issue of getUriCompatibilityWarnings(line, options)) options.onWarning(issue);
         }
-    )).join('\n');
+        return normalizeHysteria2Uri(normalizeShadowsocksUri(line), options) + ending;
+    }).join('\n');
 }

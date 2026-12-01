@@ -280,35 +280,6 @@ export function fixNodeUrlEncoding(nodeUrl, options = {}) {
         }
     };
 
-    // 1. 针对 Hysteria2/Hy2 的用户名与参数进行解码
-    if (nodeUrl.startsWith('hysteria2://') || nodeUrl.startsWith('hy2://')) {
-        const safeDecode = (value) => {
-            try {
-                return decodeURIComponent(value);
-            } catch (e) {
-                return value;
-            }
-        };
-        const shouldKeepRaw = (decoded) => /[&=]/.test(decoded);
-
-        // 解码 userinfo（密码）
-        nodeUrl = nodeUrl.replace(/^(hysteria2|hy2):\/\/([^@]+)@/i, (match, scheme, auth) => {
-            const decodedAuth = safeDecode(auth);
-            if (decodedAuth === auth) return match;
-            // 若解码后包含 URL 分隔符，保留原始值避免破坏结构
-            if (/[@/?#]/.test(decodedAuth)) return match;
-            return `${scheme}://${decodedAuth}@`;
-        });
-
-        // 解码 query 中的常用字段
-        nodeUrl = nodeUrl.replace(/([?&](?:obfs-password|auth|password)=)([^&]+)/gi, (match, prefix, value) => {
-            const decoded = safeDecode(value);
-            return shouldKeepRaw(decoded) ? match : `${prefix}${decoded}`;
-        });
-
-        return normalizeFragment(nodeUrl);
-    }
-
     // 1.1 Snell 参数兼容处理（移除 SubConverter 不识别的字段）
     if (nodeUrl.startsWith('snell://')) {
         try {
@@ -323,31 +294,10 @@ export function fixNodeUrlEncoding(nodeUrl, options = {}) {
         }
     }
 
-    // 2. 其他协议的 Base64 修复逻辑
-    if (!nodeUrl.startsWith('ss://') && !nodeUrl.startsWith('vless://') && !nodeUrl.startsWith('trojan://')) {
-        return nodeUrl;
-    }
-
-    try {
-        const hashIndex = nodeUrl.indexOf('#');
-        let baseLink = hashIndex !== -1 ? nodeUrl.substring(0, hashIndex) : nodeUrl;
-        let fragment = hashIndex !== -1 ? nodeUrl.substring(hashIndex) : '';
-
-        const protocolEnd = baseLink.indexOf('://');
-        const atIndex = baseLink.indexOf('@');
-        if (protocolEnd !== -1 && atIndex !== -1) {
-            const base64Part = baseLink.substring(protocolEnd + 3, atIndex);
-            if (base64Part.includes('%')) {
-                const decodedBase64 = decodeURIComponent(base64Part);
-                const protocol = baseLink.substring(0, protocolEnd);
-                baseLink = protocol + '://' + decodedBase64 + baseLink.substring(atIndex);
-            }
-        }
-
-        return normalizeFragment(baseLink + fragment);
-    } catch (e) {
-        return normalizeFragment(nodeUrl);
-    }
+    // Authentication and query components must remain encoded until their
+    // protocol parser decodes them exactly once. Decoding here turns %40/%23
+    // into delimiters and changes literal passwords such as "a%23b".
+    return normalizeFragment(nodeUrl);
 }
 
 /**
