@@ -1,0 +1,17 @@
+{
+  "name": "misub-mcp",
+  "version": "1.0.0",
+  "description": "Standalone local MCP server for managing MiSub instances via official admin APIs",
+  "type": "module",
+  "bin": {
+    "misub-mcp": "./src/index.js"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.25.76"
+  }
+}
